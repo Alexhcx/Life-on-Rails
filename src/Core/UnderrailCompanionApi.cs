@@ -81,6 +81,7 @@ namespace UnderrailModFramework
         private Type _c96Type;
         private Type _c2nType;
         private Type _d8oType;
+        private Type _hRelationType;
         private Type _vector3Type;
         private Type _azmType;
         private Type _ax8Type;
@@ -148,6 +149,7 @@ namespace UnderrailModFramework
         private FieldInfo _efkLevelField;              // efk::f
         private FieldInfo _efkPassiveField;            // efk::g
         private MethodInfo _efkSetFactionMethod;       // efk::e(string)
+        private MethodInfo _efkSetPersonalRelMethod;   // efk::a(string, h)
         private MethodInfo _efkSetHostilityScopeMethod;// efk::a(c2n)
         private MethodInfo _efkGetFlagsMethod;         // efk::al() -> d8o
         private MethodInfo _efkSetFlagsMethod;         // efk::d(d8o)
@@ -271,6 +273,7 @@ namespace UnderrailModFramework
                 _c96Type = ReqType("c96");
                 _c2nType = ReqType("c2n");
                 _d8oType = ReqType("d8o");
+                _hRelationType = ReqType("h");
                 _azmType = ReqType("azm");
                 _ax8Type = ReqType("ax8");
                 _ad7Type = ReqType("ad7");
@@ -419,6 +422,7 @@ namespace UnderrailModFramework
                 _efkLevelField = efkType.GetField("f", Any);
                 _efkPassiveField = efkType.GetField("g", Any);
                 _efkSetFactionMethod = efkType.GetMethod("e", Any, null, new[] { typeof(string) }, null);
+                _efkSetPersonalRelMethod = efkType.GetMethod("a", Any, null, new[] { typeof(string), _hRelationType }, null);
                 _efkSetHostilityScopeMethod = efkType.GetMethod("a", Any, null, new[] { _c2nType }, null);
                 _efkGetFlagsMethod = efkType.GetMethod("al", Any, null, Type.EmptyTypes, null);
                 _efkSetFlagsMethod = efkType.GetMethod("d", Any, null, new[] { _d8oType }, null);
@@ -934,6 +938,17 @@ namespace UnderrailModFramework
             _efkSetFactionMethod.Invoke(efk, new object[] { factionId });
             object scopeEnum = Enum.ToObject(_c2nType, hostilityScope);
             _efkSetHostilityScopeMethod.Invoke(efk, new object[] { scopeEnum });
+        }
+
+        /// <summary>
+        /// Sets an explicit personal relation override on efk::an (0=Hostile, 1=Unfriendly, 2=Neutral, 3=Friendly, 4=Allied).
+        /// Needed because the "player" faction has no self-entry in the faction matrix and defaults to Neutral (2).
+        /// </summary>
+        public void SetCharacterPersonalRelation(object efk, string factionId, int relationLevel)
+        {
+            if (efk == null || string.IsNullOrEmpty(factionId) || _efkSetPersonalRelMethod == null) return;
+            object relEnum = Enum.ToObject(_hRelationType, relationLevel);
+            _efkSetPersonalRelMethod.Invoke(efk, new object[] { factionId, relEnum });
         }
 
         public void SetCharacterFlag(object efk, long flagBits, bool enabled)
