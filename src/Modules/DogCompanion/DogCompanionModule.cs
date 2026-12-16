@@ -10,7 +10,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.6.0"; } }
+        public string Version { get { return "1.6.1"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -146,7 +146,7 @@ namespace DogCompanion
             {
                 context.Harmony.Patch(
                     api.StartCombatMethod,
-                    postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnCombatStateResetPostfix"));
+                    prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnStartCombatPrefix"));
             }
 
             if (api.EndCombatMethod != null)
@@ -803,6 +803,19 @@ namespace DogCompanion
 
         // --- Combat Survival Hooks (Panic Mode & Retreat Hotkey) ---
 
+        private static void OnStartCombatPrefix()
+        {
+            // crp::ahn(amc, bool) is called BOTH to start a new combat AND whenever another NPC joins an
+            // already-active combat. Only reset panic/retreat flags when transitioning from out-of-combat.
+            if (_context != null && _context.GameApi != null && _context.GameApi.IsInCombat())
+            {
+                return;
+            }
+            _dogPanickedThisCombat = false;
+            _dogRetreatActive = false;
+            _retreatMoveIssuedThisTurn = false;
+        }
+
         private static void OnCombatStateResetPostfix()
         {
             _dogPanickedThisCombat = false;
@@ -882,7 +895,7 @@ namespace DogCompanion
                 if (!comp.TryReadKeyEvent(__1, out keyName, out hasModifiers) || hasModifiers) return;
                 if (!string.Equals(keyName, _config.RetreatHotkey.Trim(), StringComparison.OrdinalIgnoreCase)) return;
 
-                if (!comp.GetGlobalBool(KeyRecruited, false) || !comp.GetGlobalBool(KeyFollowing, false)) return;
+                if (!comp.GetGlobalBool(KeyRecruited, false)) return;
 
                 object dog = FindDogInCurrentZone(comp);
                 if (dog == null) return;
@@ -891,11 +904,16 @@ namespace DogCompanion
                 object dogEfk = api.GetCharacterFromAspect(dogAmc);
                 if (dogEfk == null || api.IsCharacterDead(dogEfk)) return;
 
+                object dogAi = comp.GetAiAspect(dog);
+                if (dogAi != null) _activeDogAi = dogAi;
+                _activeDogEfk = dogEfk;
+
                 _dogRetreatActive = !_dogRetreatActive;
                 _retreatMoveIssuedThisTurn = false;
 
                 if (_dogRetreatActive)
                 {
+                    comp.ResetCombatTactic(dogAi);
                     if (!string.IsNullOrEmpty(_config.RetreatPlayerBark))
                     {
                         string bark;
@@ -955,8 +973,7 @@ namespace DogCompanion
 
         private static bool OnAiCombatUpdatePrefix(object __instance)
         {
-            if (_context == null || _config == null || !_dogRetreatActive) return true;
-            if (_activeDogAi == null || !ReferenceEquals(__instance, _activeDogAi)) return true;
+            if (_context == null || _config == null || !_dogRetreatActive || __instance == null) return true;
 
             try
             {
@@ -964,11 +981,25 @@ namespace DogCompanion
                 UnderrailCompanionApi comp = api.Companion;
                 if (!comp.HasCombatRetreatApi) return true;
 
-                object dog = comp.GetEntityFromAi(__instance);
-                if (dog == null || comp.GetEntityGuid(dog) != DogEntityGuid)
+                object dog;
+                if (_activeDogAi != null && ReferenceEquals(__instance, _activeDogAi))
                 {
-                    _activeDogAi = null;
-                    return true;
+                    dog = comp.GetEntityFromAi(__instance);
+                    if (dog == null || comp.GetEntityGuid(dog) != DogEntityGuid)
+                    {
+                        _activeDogAi = null;
+                        return true;
+                    }
+                }
+                else
+                {
+                    // Fallback identification in case _activeDogAi was cleared or refreshed after load/respawn
+                    dog = comp.GetEntityFromAi(__instance);
+                    if (dog == null || comp.GetEntityGuid(dog) != DogEntityGuid)
+                    {
+                        return true;
+                    }
+                    _activeDogAi = __instance;
                 }
 
                 object dogAmc = comp.GetAmcAspect(dog);
@@ -982,11 +1013,21 @@ namespace DogCompanion
                 }
 
                 object combatant;
-                if (!comp.IsCharactersActiveCombatTurn(dogEfk, out combatant))
+                bool isTurnActive;
+                if (!comp.IsCharactersCombatTurn(dogEfk, out combatant, out isTurnActive))
                 {
                     _retreatMoveIssuedThisTurn = false;
                     return true;
                 }
+
+                // Wait until the turn reaches active state without falling through to vanilla attack AI.
+                if (!isTurnActive)
+                {
+                    return false;
+                }
+
+                // Abort any previously cached combat attack tactic before issuing retreat behavior.
+                comp.ResetCombatTactic(__instance);
 
                 if (comp.IsEntityExecutingAction(dog))
                 {
@@ -1023,11 +1064,17 @@ namespace DogCompanion
                     if (comp.TryIssueCombatMoveNear(dog, playerArea, playerPos))
                     {
                         _retreatMoveIssuedThisTurn = true;
+                        _context.Logger.Info(string.Format(
+                            "Retreat turn: '{0}' moving back toward player (distance {1:0.0} tiles).",
+                            _config.DogName, dist));
                         return false;
                     }
                 }
 
                 // Already close to player (or cannot move further): hold position and end turn cleanly.
+                _context.Logger.Info(string.Format(
+                    "Retreat turn: '{0}' holding position beside player (distance {1:0.0} tiles).",
+                    _config.DogName, dist));
                 comp.EndCombatTurn(combatant);
                 _retreatMoveIssuedThisTurn = false;
                 return false;

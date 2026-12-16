@@ -257,6 +257,9 @@ namespace UnderrailModFramework
         private MethodInfo _d02GetTurnStateMethod;     // d02::ahi() -> bh3 (1 = active)
         private MethodInfo _d4nEndTurnMethod;          // d4n::f()
         private MethodInfo _nyGetCurrentActionMethod;  // ny::a() -> bgn
+        private FieldInfo _nyActionsDictField;         // ny::a (Dictionary<ActionReference<cst>, atp>)
+        private FieldInfo _bm6TacticField;             // bm6::c (ckn)
+        private MethodInfo _cknAbortMethod;            // ckn::avf()
         private MethodInfo _entityGetAspectAleMethod;  // b0b::GetAspect<ale>()
         private MethodInfo _aleMoveToTileMethod;       // ale::a(ak1, double, int, int, bool) -> djk
         private MethodInfo _audGetTileAtMethod;        // aud::a(int, int) -> ak1
@@ -1098,6 +1101,15 @@ namespace UnderrailModFramework
                 if (nyType != null)
                 {
                     _nyGetCurrentActionMethod = nyType.GetMethod("a", any, null, Type.EmptyTypes, null);
+                    _nyActionsDictField = nyType.GetField("a", any);
+                }
+                if (_bm6Type != null)
+                {
+                    _bm6TacticField = _bm6Type.GetField("c", any);
+                    if (_bm6TacticField != null && _bm6TacticField.FieldType != null)
+                    {
+                        _cknAbortMethod = _bm6TacticField.FieldType.GetMethod("avf", any, null, Type.EmptyTypes, null);
+                    }
                 }
                 if (aleType != null && ak1Type != null)
                 {
@@ -1246,9 +1258,10 @@ namespace UnderrailModFramework
             return true;
         }
 
-        public bool IsCharactersActiveCombatTurn(object efk, out object combatant)
+        public bool IsCharactersCombatTurn(object efk, out object combatant, out bool isTurnActive)
         {
             combatant = null;
+            isTurnActive = false;
             if (!HasCombatRetreatApi || efk == null) return false;
 
             object combatService = _getCombatServiceMethod.Invoke(null, null);
@@ -1261,10 +1274,37 @@ namespace UnderrailModFramework
             if (!ReferenceEquals(myCombatant, activeCombatant)) return false;
 
             object turnState = _d02GetTurnStateMethod.Invoke(combatService, null);
-            if (turnState == null || Convert.ToInt32(turnState) != 1) return false;
-
+            isTurnActive = turnState != null && Convert.ToInt32(turnState) == 1;
             combatant = myCombatant;
             return true;
+        }
+
+        public bool IsCharactersActiveCombatTurn(object efk, out object combatant)
+        {
+            bool isTurnActive;
+            if (IsCharactersCombatTurn(efk, out combatant, out isTurnActive) && isTurnActive)
+            {
+                return true;
+            }
+            combatant = null;
+            return false;
+        }
+
+        public void ResetCombatTactic(object bm6)
+        {
+            if (bm6 == null || _bm6TacticField == null || _cknAbortMethod == null) return;
+            try
+            {
+                object tactic = _bm6TacticField.GetValue(bm6);
+                if (tactic != null)
+                {
+                    _cknAbortMethod.Invoke(tactic, null);
+                }
+            }
+            catch
+            {
+                // Non-critical: retreat prefix still overrides bm6::b(eds).
+            }
         }
 
         public bool IsEntityExecutingAction(object entity)
@@ -1272,7 +1312,13 @@ namespace UnderrailModFramework
             if (entity == null || _entityGetAspectNyMethod == null || _nyGetCurrentActionMethod == null) return false;
             object ny = _entityGetAspectNyMethod.Invoke(entity, null);
             if (ny == null) return false;
-            return _nyGetCurrentActionMethod.Invoke(ny, null) != null;
+            if (_nyGetCurrentActionMethod.Invoke(ny, null) != null) return true;
+            if (_nyActionsDictField != null)
+            {
+                ICollection queued = _nyActionsDictField.GetValue(ny) as ICollection;
+                if (queued != null && queued.Count > 0) return true;
+            }
+            return false;
         }
 
         public void EndCombatTurn(object combatant)

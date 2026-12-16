@@ -132,7 +132,7 @@ namespace DogCompanion
         public int BaseLevel { get; set; }
 
         /// <summary>
-        /// Base health before Constitution bonus and player-style per-level health scaling (default 50; vanilla player is 30).
+        /// Base health before Constitution bonus and player-style per-level health scaling (default 30, matching the player).
         /// Formula: (BaseHealth + CON * 4 + Level * (4 + 1.2 * CON)) * PlayerDifficultyHealthModifier * HealthMultiplier.
         /// Set to -1 to fall back to Underrail's vanilla NPC creature health formula.
         /// </summary>
@@ -252,7 +252,7 @@ namespace DogCompanion
             FollowDistance = 2.5f;
             ScaleWithPlayerLevel = true;
             BaseLevel = 1;
-            BaseHealth = 50;
+            BaseHealth = 30;
             SkillPointsPerLevel = 5;
             AbilityPointEveryNLevels = 4;
             HealthMultiplier = 1.0f;
@@ -272,7 +272,7 @@ namespace DogCompanion
         public void EnsureNestedDefaults()
         {
             if (BaseLevel < 1) BaseLevel = 1;
-            if (BaseHealth == 0) BaseHealth = 50;
+            if (BaseHealth == 0) BaseHealth = 30;
             if (SkillPointsPerLevel < 0) SkillPointsPerLevel = 0;
             if (AbilityPointEveryNLevels < 0) AbilityPointEveryNLevels = 0;
             if (HealthMultiplier <= 0f) HealthMultiplier = 1.0f;
