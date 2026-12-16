@@ -30,7 +30,6 @@ namespace UnderrailModFramework
     public sealed class CompanionStatsSpec
     {
         public int BaseLevel { get; set; }
-        public float BaseSkillMultiplier { get; set; }
         public int SkillPointsPerLevel { get; set; }
         public int AbilityPointEveryNLevels { get; set; }
         public float HealthMultiplier { get; set; }
@@ -40,7 +39,6 @@ namespace UnderrailModFramework
         public CompanionStatsSpec()
         {
             BaseLevel = 1;
-            BaseSkillMultiplier = 0.5f;
             SkillPointsPerLevel = 5;
             AbilityPointEveryNLevels = 4;
             HealthMultiplier = 1.0f;
@@ -1763,7 +1761,6 @@ namespace UnderrailModFramework
                 }
             }
 
-            float skillMult = spec.BaseSkillMultiplier < 0f ? 0f : spec.BaseSkillMultiplier;
             int skillBonus = delta * Math.Max(0, spec.SkillPointsPerLevel);
 
             object skills = _efkSkillsField.GetValue(efk);
@@ -1789,7 +1786,7 @@ namespace UnderrailModFramework
                     }
                     else
                     {
-                        baseSkillAtLvl1 = (int)Math.Round(rawBase * skillMult);
+                        baseSkillAtLvl1 = rawBase;
                     }
 
                     bool isCombatSkill =
@@ -1920,7 +1917,6 @@ namespace UnderrailModFramework
             var spec = new CompanionStatsSpec
             {
                 BaseLevel = snap.BlueprintLevel > 0 ? snap.BlueprintLevel : 1,
-                BaseSkillMultiplier = 1.0f,
                 SkillPointsPerLevel = 5,
                 AbilityPointEveryNLevels = 3,
                 HealthMultiplier = 1.0f
