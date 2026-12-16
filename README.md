@@ -141,7 +141,7 @@ Adds a recruitable dog companion right outside your quarters at the start of the
 - **Native Command Dialogue**: Talk to your dog at any time to inspect his Level, HP, all 7 Abilities (`STR/DEX/AGI/CON/PER/WIL/INT`, showing `Base (Effective)` when buffed/debuffed), and Skills in Underrail character-sheet format (`Base (Effective)` for `Melee`, `Dodge`, `Evasion`, `Stealth`), tell him to **Follow me** or **Wait right here** (sits cleanly when waiting and stays standing smoothly while following), toggle **Aggressive / Passive** combat stance, **Pet** him, or **Dismiss** him back to your quarters at SGS Level 5.
 - **Cross-Zone Persistence**: Companion state, wait location, and HP are stored directly in Underrail's save-game global properties so they travel cleanly across zones and saves without duplicating entities.
 - **Synchronized Stealth**: When `MatchPlayerStealth` is enabled (`true` by default), the dog automatically enters and exits Underrail's native Stealth Mode (including the pulsing dark translucent stealth visual effect) whenever you toggle stealth while he is following you, using his own `Stealth` skill.
-- **Level-1 Baseline, Configurable Stats & Automatic Leveling**: Starts at **Level 1** with curated default companion abilities (`STR 7, DEX 8, AGI 10, CON 6, PER 3, WIL 3, INT 3`) and base skills (`Melee 21, Dodge 50, Evasion 50, Stealth 25`). When added to an existing save (or as you level up), automatically scales up to match the player's level. Base abilities, base skills, HP multiplier, and per-level growth are all customizable in `config.json`.
+- **Level-1 Baseline, Configurable Stats & Automatic Leveling**: Starts at **Level 1** with curated default companion abilities (`STR 7, DEX 8, AGI 10, CON 6, PER 3, WIL 3, INT 3`) and base skills (`Melee 15, Dodge 25, Evasion 25, Stealth 15`). When added to an existing save (or as you level up), automatically scales up to match the player's level. Base abilities, base skills, HP multiplier, and per-level growth are all customizable in `config.json`.
 - **Non-Permanent Death & Universal Doctor Revival**: If your dog falls in combat, he stays downed until you talk to **any doctor** in the game (e.g., Dr. Pasquale at SGS, Dr. Mordre, Dr. Oliver, Formedicator, etc.) and select `"My dog is hurt! Can you heal him?"` to revive and respawn him at full health beside you (also works to heal an injured dog).
 
 Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config.json`):
@@ -168,10 +168,10 @@ Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config
     "Intelligence": 3
   },
   "BaseSkills": {
-    "Melee": 21,
-    "Dodge": 50,
-    "Evasion": 50,
-    "Stealth": 25
+    "Melee": 15,
+    "Dodge": 25,
+    "Evasion": 25,
+    "Stealth": 15
   },
   "HealOnZoneTransition": false,
   "ShowCombatLogMessages": true,
