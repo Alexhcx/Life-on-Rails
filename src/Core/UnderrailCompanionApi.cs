@@ -32,7 +32,8 @@ namespace UnderrailModFramework
         public int BaseLevel { get; set; }
         public int BaseHealth { get; set; }
         public int SkillPointsPerLevel { get; set; }
-        public int AbilityPointEveryNLevels { get; set; }
+        public bool EnableAbilityPointProgression { get; set; }
+        public List<string> AbilityPointOrder { get; set; }
         public float HealthMultiplier { get; set; }
         public Dictionary<string, int> AbilityOverrides { get; set; }
         public Dictionary<string, int> SkillOverrides { get; set; }
@@ -42,7 +43,11 @@ namespace UnderrailModFramework
             BaseLevel = 1;
             BaseHealth = -1;
             SkillPointsPerLevel = 5;
-            AbilityPointEveryNLevels = 4;
+            EnableAbilityPointProgression = true;
+            AbilityPointOrder = new List<string>
+            {
+                "Agility", "Agility", "Dexterity", "Dexterity", "Constitution", "Strength"
+            };
             HealthMultiplier = 1.0f;
         }
     }
@@ -2210,9 +2215,25 @@ namespace UnderrailModFramework
 
             _efkLevelField.SetValue(efk, targetLevel);
 
-            int abilityBonus = (spec.AbilityPointEveryNLevels > 0 && delta > 0)
-                ? (delta / spec.AbilityPointEveryNLevels)
-                : 0;
+            // Underrail player progression rule: +1 ability point every 4 levels up to level 24
+            // (levels 4, 8, 12, 16, 20, 24 -> up to 6 points), distributed in AbilityPointOrder.
+            var abilityBonuses = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (spec.EnableAbilityPointProgression && spec.AbilityPointOrder != null && spec.AbilityPointOrder.Count > 0)
+            {
+                int cappedLevel = Math.Min(targetLevel, 24);
+                int pointsEarned = cappedLevel / 4;
+                int pointsToApply = Math.Min(pointsEarned, spec.AbilityPointOrder.Count);
+                for (int i = 0; i < pointsToApply; i++)
+                {
+                    string canonical = NormalizeAbilityName(spec.AbilityPointOrder[i]);
+                    if (!string.IsNullOrEmpty(canonical))
+                    {
+                        int cur;
+                        abilityBonuses.TryGetValue(canonical, out cur);
+                        abilityBonuses[canonical] = cur + 1;
+                    }
+                }
+            }
 
             object abilities = _efkGetBaseAbilitiesMethod.Invoke(efk, null);
             IEnumerable abList = abilities != null ? _bn2GetListMethod.Invoke(abilities, null) as IEnumerable : null;
@@ -2236,14 +2257,10 @@ namespace UnderrailModFramework
                         configuredBase = overrideVal;
                     }
 
-                    bool isPhysical =
-                        abName.Equals("Strength", StringComparison.OrdinalIgnoreCase) ||
-                        abName.Equals("Dexterity", StringComparison.OrdinalIgnoreCase) ||
-                        abName.Equals("Agility", StringComparison.OrdinalIgnoreCase) ||
-                        abName.Equals("Constitution", StringComparison.OrdinalIgnoreCase) ||
-                        abName.Equals("Perception", StringComparison.OrdinalIgnoreCase);
+                    int bonus;
+                    abilityBonuses.TryGetValue(abName, out bonus);
 
-                    int finalVal = isPhysical ? (configuredBase + abilityBonus) : configuredBase;
+                    int finalVal = configuredBase + bonus;
                     if (finalVal < 1) finalVal = 1;
 
                     _statSetBaseMethod.Invoke(ab, new object[] { finalVal });
@@ -2540,10 +2557,24 @@ namespace UnderrailModFramework
             {
                 BaseLevel = snap.BlueprintLevel > 0 ? snap.BlueprintLevel : 1,
                 SkillPointsPerLevel = 5,
-                AbilityPointEveryNLevels = 3,
+                EnableAbilityPointProgression = true,
                 HealthMultiplier = 1.0f
             };
             ApplyCompanionStats(efk, snap, spec, targetLevel, hpRatioToRestore);
+        }
+
+        private static string NormalizeAbilityName(string raw)
+        {
+            if (string.IsNullOrEmpty(raw)) return null;
+            string s = raw.Trim();
+            if (s.Equals("Strength", StringComparison.OrdinalIgnoreCase) || s.Equals("STR", StringComparison.OrdinalIgnoreCase)) return "Strength";
+            if (s.Equals("Dexterity", StringComparison.OrdinalIgnoreCase) || s.Equals("DEX", StringComparison.OrdinalIgnoreCase)) return "Dexterity";
+            if (s.Equals("Agility", StringComparison.OrdinalIgnoreCase) || s.Equals("AGI", StringComparison.OrdinalIgnoreCase)) return "Agility";
+            if (s.Equals("Constitution", StringComparison.OrdinalIgnoreCase) || s.Equals("CON", StringComparison.OrdinalIgnoreCase)) return "Constitution";
+            if (s.Equals("Perception", StringComparison.OrdinalIgnoreCase) || s.Equals("PER", StringComparison.OrdinalIgnoreCase)) return "Perception";
+            if (s.Equals("Will", StringComparison.OrdinalIgnoreCase) || s.Equals("WIL", StringComparison.OrdinalIgnoreCase)) return "Will";
+            if (s.Equals("Intelligence", StringComparison.OrdinalIgnoreCase) || s.Equals("INT", StringComparison.OrdinalIgnoreCase)) return "Intelligence";
+            return s;
         }
 
         public void AttachDialogAspect(object entity, string dialogModelName, string actorId)
