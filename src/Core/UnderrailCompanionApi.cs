@@ -77,6 +77,7 @@ namespace UnderrailModFramework
         public MethodInfo DialogExecuteActionsMethod { get; private set; } // dzc::b(bq8, bq8)
         public MethodInfo DialogNodeGetResponsesMethod { get; private set; } // ad7::a(bq8, bq8)
         public MethodInfo ItemTransferMethod { get; private set; }         // c69::a(ebk, ebk, coh, bool)
+        public MethodInfo GenerateDeathLootMethod { get; private set; }    // asy::a(efk) -> List<coh>
 
         // Core types
         private Type _c5xType;
@@ -292,6 +293,8 @@ namespace UnderrailModFramework
         private ConstructorInfo _dcwCtor;              // dcw::.ctor()
         private MethodInfo _dcwGetTotalWeightMethod;   // dcw::a() -> double
         private MethodInfo _dcwGetItemsMethod;         // dcw::z2() -> List<coh>
+        private MethodInfo _dcwClearMethod;            // dcw::z7()
+        private MethodInfo _efkGetInventoryMethod;     // efk::m() -> dcw
         private Type _b3wType;                         // b3w (InventoryGridControl)
         private MethodInfo _b3wGetInventoryMethod;     // b3w::x() -> dbi
         private Type _dkkType;                         // dkk (InventorySlotControl)
@@ -643,7 +646,7 @@ namespace UnderrailModFramework
                 // Stealth sync, survival, vehicle, and container pack APIs
                 ResolveStealthSymbols(efkType, amcType, Any);
                 ResolveFearRetreatAndHotkeySymbols(bpoType, efkType, amcType, dkaType, genericGetService, Any, AnyFlat);
-                ResolveContainerPackSymbols(dkaType, genericGetService, Any, AnyFlat);
+                ResolveContainerPackSymbols(dkaType, efkType, genericGetService, Any, AnyFlat);
 
                 // Dialog aspect & DialogModel
                 _bn5Ctor = _bn5Type.GetConstructor(Any, null, new[] { _c5xType }, null);
@@ -1269,6 +1272,7 @@ namespace UnderrailModFramework
 
         private void ResolveContainerPackSymbols(
             Type dkaType,
+            Type efkType,
             MethodInfo genericGetService,
             BindingFlags any,
             BindingFlags anyFlat)
@@ -1327,6 +1331,17 @@ namespace UnderrailModFramework
                     _dcwCtor = _dcwType.GetConstructor(any, null, Type.EmptyTypes, null);
                     _dcwGetTotalWeightMethod = _dcwType.GetMethod("a", any, null, Type.EmptyTypes, null);
                     _dcwGetItemsMethod = _dcwType.GetMethod("z2", any, null, Type.EmptyTypes, null);
+                    _dcwClearMethod = _dcwType.GetMethod("z7", any, null, Type.EmptyTypes, null);
+                }
+
+                if (efkType != null)
+                {
+                    _efkGetInventoryMethod = efkType.GetMethod("m", any, null, Type.EmptyTypes, null);
+                    Type asyType = _gameAsm.GetType("asy", false);
+                    if (asyType != null)
+                    {
+                        GenerateDeathLootMethod = asyType.GetMethod("a", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, null, new[] { efkType }, null);
+                    }
                 }
 
                 if (_b3wType != null)
@@ -1429,6 +1444,52 @@ namespace UnderrailModFramework
             if (dcw == null || _dcwGetItemsMethod == null) return 0;
             IList items = _dcwGetItemsMethod.Invoke(dcw, null) as IList;
             return items != null ? items.Count : 0;
+        }
+
+        public Guid GetCharacterGuid(object efk)
+        {
+            if (efk == null || _efkGetGuidMethod == null) return Guid.Empty;
+            return (Guid)_efkGetGuidMethod.Invoke(efk, null);
+        }
+
+        public object GetCharacterInventory(object efk)
+        {
+            if (efk == null || _efkGetInventoryMethod == null) return null;
+            return _efkGetInventoryMethod.Invoke(efk, null);
+        }
+
+        public int ClearInventory(object dcw)
+        {
+            if (dcw == null || _dcwClearMethod == null) return 0;
+            int count = GetInventoryItemCount(dcw);
+            if (count > 0)
+            {
+                _dcwClearMethod.Invoke(dcw, null);
+            }
+            return count;
+        }
+
+        public int MoveInventoryItemsToList(object dcw, IList targetList)
+        {
+            if (dcw == null || targetList == null || _dcwGetItemsMethod == null || _dcwClearMethod == null) return 0;
+            IList items = _dcwGetItemsMethod.Invoke(dcw, null) as IList;
+            if (items == null || items.Count == 0) return 0;
+
+            int moved = 0;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i] != null)
+                {
+                    targetList.Add(items[i]);
+                    moved++;
+                }
+            }
+
+            if (moved > 0)
+            {
+                _dcwClearMethod.Invoke(dcw, null);
+            }
+            return moved;
         }
 
         public object GetInventoryFromSlotOrPanel(object ebk)
