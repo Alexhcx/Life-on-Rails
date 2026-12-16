@@ -137,8 +137,10 @@ namespace DogCompanion
         }
 
         /// <summary>
-        /// Inspects any NPC dialogue model; cleans previous injections and, if the NPC is a doctor
-        /// and the dog is downed or injured, injects "My dog is hurt! Can you heal him?".
+        /// Inspects any NPC dialogue model; cleans previous injections, determines whether the NPC is a doctor,
+        /// and if shouldOfferHeal is true, injects "My dog is hurt! Can you heal him?" into reachable greeting
+        /// and healing-hub nodes. Also returns isDoctor and tracks created doctor reply nodes so live ad7::a
+        /// injection can guarantee the option appears on whichever greeting/hub node actually displays on screen.
         /// </summary>
         public static bool TryPrepareDoctorDialog(
             UnderrailCompanionApi api,
@@ -146,8 +148,12 @@ namespace DogCompanion
             object dialogModel,
             object targetEntity,
             bool shouldOfferHeal,
-            bool dogIsDowned)
+            bool dogIsDowned,
+            out bool isDoctor,
+            HashSet<object> injectedReplyNodes,
+            HashSet<object> injectedHubNodes)
         {
+            isDoctor = false;
             if (dialogModel == null) return false;
             object root = api.GetDialogRoot(dialogModel);
             if (root == null) return false;
@@ -190,7 +196,7 @@ namespace DogCompanion
                     {
                         object resp = responses[i];
                         if (resp == null) continue;
-                        if (api.NodeHasHealAction(resp))
+                        if (api.NodeHasHealAction(resp) || SubtreeHasHealAction(api, resp, 2))
                         {
                             hasHealAction = true;
                             nodeHasHealChoice = true;
@@ -231,24 +237,21 @@ namespace DogCompanion
                 }
             }
 
-            if (!shouldOfferHeal)
-            {
-                return false;
-            }
-
             string dialogName = api.GetDialogName(dialogModel) ?? string.Empty;
             string targetName = targetEntity != null ? (api.GetEntityName(targetEntity) ?? string.Empty) : string.Empty;
             bool nameLooksLikeDoctor =
                 ContainsAnyKeyword(dialogName, DoctorNameKeywords) ||
                 ContainsAnyKeyword(targetName, DoctorNameKeywords);
 
-            if (!hasHealAction && !hasHealChoiceText && !nameLooksLikeDoctor)
+            isDoctor = hasHealAction || hasHealChoiceText || nameLooksLikeDoctor;
+
+            if (!shouldOfferHeal || !isDoctor)
             {
                 return false;
             }
 
-            // Also include top-level greeting ad7 nodes (root itself or direct children of root)
-            AddInitialGreetingNodes(api, root, hubCandidates);
+            // Recursively descend through all non-ad7 d55/a31 router nodes under root to collect every initial greeting ad7
+            AddInitialGreetingNodes(api, root, hubCandidates, new HashSet<object>());
 
             if (hubCandidates.Count == 0)
             {
@@ -269,6 +272,45 @@ namespace DogCompanion
                 return false;
             }
 
+            int injectedCount = 0;
+            for (int i = 0; i < hubCandidates.Count; i++)
+            {
+                if (TryInjectChoiceIntoDoctorNode(api, config, hubCandidates[i], dogIsDowned, injectedReplyNodes, injectedHubNodes))
+                {
+                    injectedCount++;
+                }
+            }
+
+            return injectedCount > 0;
+        }
+
+        /// <summary>
+        /// Injects the doctor healing/revival choice at the top of a specific ad7 node if not already present.
+        /// Used both during upfront tree preparation and live inside ad7::a(bq8, bq8) so nested/conditional
+        /// greetings (e.g. Dr. Pasquale's multi-layer d55/a31 routers) always display the option.
+        /// </summary>
+        public static bool TryInjectChoiceIntoDoctorNode(
+            UnderrailCompanionApi api,
+            DogCompanionConfig config,
+            object hubAd7,
+            bool dogIsDowned,
+            HashSet<object> injectedReplyNodes,
+            HashSet<object> injectedHubNodes)
+        {
+            if (hubAd7 == null || !api.IsDialogNode(hubAd7)) return false;
+            if (injectedReplyNodes != null && injectedReplyNodes.Contains(hubAd7)) return false;
+
+            IList responses = api.GetNodeResponses(hubAd7);
+            if (responses == null) return false;
+
+            for (int i = 0; i < responses.Count; i++)
+            {
+                if (string.Equals(api.GetChoiceTag(responses[i]) as string, TagDoctorHeal, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+            }
+
             string line = string.IsNullOrEmpty(config.DoctorHealDialogLine)
                 ? "My dog is hurt! Can you heal him?"
                 : config.DoctorHealDialogLine;
@@ -277,51 +319,69 @@ namespace DogCompanion
                 ? "Bring the poor guy over here... Easy now. There — patched him up, stabilized him, and got him back on his paws. Try to keep him out of the crossfire next time."
                 : "Hold still, boy... Just a quick stitch and a dose of hypo. There you go — good as new!";
 
-            var injectedSet = new HashSet<object>();
-            int injectedCount = 0;
+            object speaker = api.GetNodeSpeaker(hubAd7);
+            object listener = api.GetNodeListener(hubAd7);
+            object replyNode = api.CreateDialogNode(doctorReplyText, speaker, listener);
+            api.AddResponseChoice(replyNode, "Thank you, doctor.", null, null);
+            api.InsertResponseChoice(hubAd7, 0, line, TagDoctorHeal, replyNode);
 
-            for (int i = 0; i < hubCandidates.Count; i++)
-            {
-                object hub = hubCandidates[i];
-                if (hub == null || injectedSet.Contains(hub)) continue;
-                injectedSet.Add(hub);
-
-                object speaker = api.GetNodeSpeaker(hub);
-                object listener = api.GetNodeListener(hub);
-                object replyNode = api.CreateDialogNode(doctorReplyText, speaker, listener);
-                api.AddResponseChoice(replyNode, "Thank you, doctor.", null, null);
-                api.AddResponseChoice(hub, line, TagDoctorHeal, replyNode);
-                injectedCount++;
-            }
-
-            return injectedCount > 0;
+            if (injectedReplyNodes != null) injectedReplyNodes.Add(replyNode);
+            if (injectedHubNodes != null) injectedHubNodes.Add(hubAd7);
+            return true;
         }
 
-        private static void AddInitialGreetingNodes(UnderrailCompanionApi api, object root, List<object> targets)
+        public static void RemoveInjectedDoctorChoices(UnderrailCompanionApi api, HashSet<object> hubNodes)
         {
-            if (api.IsDialogNode(root))
+            if (api == null || hubNodes == null || hubNodes.Count == 0) return;
+            foreach (object hub in hubNodes)
             {
-                IList r = api.GetNodeResponses(root);
-                if (r != null && r.Count > 0 && !targets.Contains(root))
+                IList responses = api.GetNodeResponses(hub);
+                if (responses == null) continue;
+                for (int i = responses.Count - 1; i >= 0; i--)
                 {
-                    targets.Add(root);
+                    if (string.Equals(api.GetChoiceTag(responses[i]) as string, TagDoctorHeal, StringComparison.Ordinal))
+                    {
+                        responses.RemoveAt(i);
+                    }
+                }
+            }
+        }
+
+        private static bool SubtreeHasHealAction(UnderrailCompanionApi api, object node, int maxDepth)
+        {
+            if (node == null || maxDepth <= 0) return false;
+            IList children = api.GetNodeChildren(node);
+            if (children == null) return false;
+            for (int i = 0; i < children.Count; i++)
+            {
+                object ch = children[i];
+                if (ch == null) continue;
+                if (api.NodeHasHealAction(ch)) return true;
+                if (maxDepth > 1 && SubtreeHasHealAction(api, ch, maxDepth - 1)) return true;
+            }
+            return false;
+        }
+
+        private static void AddInitialGreetingNodes(UnderrailCompanionApi api, object node, List<object> targets, HashSet<object> seen)
+        {
+            if (node == null || !seen.Add(node)) return;
+
+            if (api.IsDialogNode(node))
+            {
+                IList r = api.GetNodeResponses(node);
+                if (r != null && r.Count > 0 && !targets.Contains(node))
+                {
+                    targets.Add(node);
                 }
                 return;
             }
 
-            IList children = api.GetNodeChildren(root);
+            // Descend through non-ad7 d55 / a31 conditional router nodes to arbitrary depth
+            IList children = api.GetNodeChildren(node);
             if (children == null) return;
             for (int i = 0; i < children.Count; i++)
             {
-                object ch = children[i];
-                if (api.IsDialogNode(ch))
-                {
-                    IList r = api.GetNodeResponses(ch);
-                    if (r != null && r.Count > 0 && !targets.Contains(ch))
-                    {
-                        targets.Add(ch);
-                    }
-                }
+                AddInitialGreetingNodes(api, children[i], targets, seen);
             }
         }
 

@@ -75,6 +75,7 @@ namespace UnderrailModFramework
         public MethodInfo StartDialogByNameMethod { get; private set; }    // dka::amu(...)
         public MethodInfo StartDialogByModelMethod { get; private set; }   // dka::amv(...)
         public MethodInfo DialogExecuteActionsMethod { get; private set; } // dzc::b(bq8, bq8)
+        public MethodInfo DialogNodeGetResponsesMethod { get; private set; } // ad7::a(bq8, bq8)
 
         // Core types
         private Type _c5xType;
@@ -403,6 +404,11 @@ namespace UnderrailModFramework
                         DialogExecuteActionsMethod = mi;
                         break;
                     }
+                }
+                Type bq8Type = _gameAsm.GetType("bq8", false);
+                if (bq8Type != null)
+                {
+                    DialogNodeGetResponsesMethod = _ad7Type.GetMethod("a", Any, null, new[] { bq8Type, bq8Type }, null);
                 }
 
                 // Services
@@ -2281,9 +2287,29 @@ namespace UnderrailModFramework
 
         public object AddResponseChoice(object parentAd7, string englishText, object tag, object nextNode)
         {
+            return InsertResponseChoice(parentAd7, -1, englishText, tag, nextNode);
+        }
+
+        public object InsertResponseChoice(object parentAd7, int index, string englishText, object tag, object nextNode)
+        {
             object choice = _atrCtor.Invoke(null);
             IDictionary texts = (IDictionary)_dzcGetTextsMethod.Invoke(choice, null);
             texts["English"] = englishText;
+            if (parentAd7 != null && _dzcType.IsInstanceOfType(parentAd7))
+            {
+                IDictionary parentTexts = _dzcGetTextsMethod.Invoke(parentAd7, null) as IDictionary;
+                if (parentTexts != null)
+                {
+                    foreach (object langKey in parentTexts.Keys)
+                    {
+                        string k = langKey as string;
+                        if (!string.IsNullOrEmpty(k) && !texts.Contains(k))
+                        {
+                            texts[k] = englishText;
+                        }
+                    }
+                }
+            }
             if (tag != null) _atrSetTagMethod.Invoke(choice, new object[] { tag });
             if (nextNode != null)
             {
@@ -2291,7 +2317,14 @@ namespace UnderrailModFramework
                 children.Add(nextNode);
             }
             IList responses = (IList)_ad7GetResponsesMethod.Invoke(parentAd7, null);
-            responses.Add(choice);
+            if (index >= 0 && index <= responses.Count)
+            {
+                responses.Insert(index, choice);
+            }
+            else
+            {
+                responses.Add(choice);
+            }
             return choice;
         }
 
