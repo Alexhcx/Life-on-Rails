@@ -6,6 +6,48 @@ using System.Reflection;
 namespace UnderrailModFramework
 {
     /// <summary>
+    /// Raw baseline stats captured from a freshly instantiated blueprint before any mod scaling or overrides.
+    /// </summary>
+    public sealed class CompanionStatsSnapshot
+    {
+        public int BlueprintLevel { get; set; }
+        public float HealthModifier { get; set; }
+        public Dictionary<string, int> Abilities { get; private set; }
+        public Dictionary<string, int> Skills { get; private set; }
+
+        public CompanionStatsSnapshot()
+        {
+            BlueprintLevel = 1;
+            HealthModifier = 1.0f;
+            Abilities = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            Skills = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>
+    /// User-configurable base stat rules and per-level growth applied to a companion character.
+    /// </summary>
+    public sealed class CompanionStatsSpec
+    {
+        public int BaseLevel { get; set; }
+        public float BaseSkillMultiplier { get; set; }
+        public int SkillPointsPerLevel { get; set; }
+        public int AbilityPointEveryNLevels { get; set; }
+        public float HealthMultiplier { get; set; }
+        public Dictionary<string, int> AbilityOverrides { get; set; }
+        public Dictionary<string, int> SkillOverrides { get; set; }
+
+        public CompanionStatsSpec()
+        {
+            BaseLevel = 1;
+            BaseSkillMultiplier = 0.5f;
+            SkillPointsPerLevel = 5;
+            AbilityPointEveryNLevels = 4;
+            HealthMultiplier = 1.0f;
+        }
+    }
+
+    /// <summary>
     /// Reflection bridge for spawning/despawning companions, zone transitions,
     /// Heavy Duty-style FollowTarget AI injection, character level scaling,
     /// and native in-memory Underrail dialogues.
@@ -120,7 +162,10 @@ namespace UnderrailModFramework
         private MethodInfo _statSetModMethod;          // Stat<int>::b(int)
         private MethodInfo _toGetNameMethod;           // to::d() -> string
         private MethodInfo _csnGetNameMethod;          // csn::fh() -> string
+        private MethodInfo _csnRecalcMethod;           // csn::a(efk, Nullable<int>)
         private FieldInfo _nwHealthVarField;           // nw::m (IBoundVariable<float>)
+        private FieldInfo _nwHealthModField;           // nw::o (float)
+        private FieldInfo _nwFixedHealthField;         // nw::p (Nullable<int>)
         private MethodInfo _nwRecalcHealthMethod;      // nw::h()
         private MethodInfo _bvGetMaxMethod;            // IBoundVariable<float>::zm()
         private MethodInfo _bvGetCurMethod;            // IBoundVariable<float>::zo()
@@ -384,6 +429,7 @@ namespace UnderrailModFramework
                 _echGetListMethod = echType.GetMethod("d", Any, null, Type.EmptyTypes, null);
                 _toGetNameMethod = toType.GetMethod("d", Any, null, Type.EmptyTypes, null);
                 _csnGetNameMethod = csnType.GetMethod("fh", Any, null, Type.EmptyTypes, null);
+                _csnRecalcMethod = csnType.GetMethod("a", Any, null, new[] { efkType, typeof(int?) }, null);
 
                 Type statIntType = toType.BaseType;
                 _statGetBaseMethod = statIntType.GetMethod("f", Any, null, Type.EmptyTypes, null);
@@ -392,6 +438,8 @@ namespace UnderrailModFramework
                 _statSetModMethod = statIntType.GetMethod("b", Any, null, new[] { typeof(int) }, null);
 
                 _nwHealthVarField = nwType.GetField("m", Any);
+                _nwHealthModField = nwType.GetField("o", Any);
+                _nwFixedHealthField = nwType.GetField("p", Any);
                 _nwRecalcHealthMethod = nwType.GetMethod("h", Any, null, Type.EmptyTypes, null);
                 Type bvFloatType = _nwHealthVarField.FieldType;
                 _bvGetMaxMethod = bvFloatType.GetMethod("zm", Any, null, Type.EmptyTypes, null);
@@ -947,78 +995,259 @@ namespace UnderrailModFramework
         }
 
         /// <summary>
-        /// Scales a freshly instantiated dog character from its base level up to targetLevel
-        /// using Underrail's native stats, skills, and health recalculation.
+        /// Captures the raw vanilla blueprint abilities, skills, and health modifier from a freshly instantiated character.
+        /// </summary>
+        public CompanionStatsSnapshot CaptureBaseStatsSnapshot(object efk)
+        {
+            var snap = new CompanionStatsSnapshot();
+            if (efk == null) return snap;
+
+            snap.BlueprintLevel = (int)_efkLevelField.GetValue(efk);
+
+            object abilities = _efkGetBaseAbilitiesMethod.Invoke(efk, null);
+            IEnumerable abList = abilities != null ? _bn2GetListMethod.Invoke(abilities, null) as IEnumerable : null;
+            if (abList != null)
+            {
+                foreach (object ab in abList)
+                {
+                    string abName = _toGetNameMethod.Invoke(ab, null) as string;
+                    if (!string.IsNullOrEmpty(abName))
+                    {
+                        snap.Abilities[abName] = (int)_statGetBaseMethod.Invoke(ab, null);
+                    }
+                }
+            }
+
+            object skills = _efkSkillsField.GetValue(efk);
+            IEnumerable skList = skills != null ? _echGetListMethod.Invoke(skills, null) as IEnumerable : null;
+            if (skList != null)
+            {
+                foreach (object sk in skList)
+                {
+                    string skName = _csnGetNameMethod.Invoke(sk, null) as string;
+                    if (!string.IsNullOrEmpty(skName))
+                    {
+                        snap.Skills[skName] = (int)_statGetBaseMethod.Invoke(sk, null);
+                    }
+                }
+            }
+
+            object nw = _efkGetCombatStatsMethod.Invoke(efk, null);
+            if (nw != null && _nwHealthModField != null)
+            {
+                float hm = (float)_nwHealthModField.GetValue(nw);
+                snap.HealthModifier = hm > 0f ? hm : 1f;
+            }
+            else
+            {
+                snap.HealthModifier = 1f;
+            }
+
+            return snap;
+        }
+
+        /// <summary>
+        /// Deterministically applies level, base abilities, base skills (scaled from vanilla enemy dog or overridden),
+        /// per-level growth, native skill synergy recalculation, and native MaxHP recalculation.
+        /// Works cleanly both when scaling DOWN (e.g. vanilla dog lvl 4 -> lvl 1) and scaling UP to match player level.
+        /// </summary>
+        public void ApplyCompanionStats(
+            object efk,
+            CompanionStatsSnapshot baseline,
+            CompanionStatsSpec spec,
+            int targetLevel,
+            float hpRatioToRestore)
+        {
+            if (efk == null || baseline == null || spec == null) return;
+
+            int baseLevel = spec.BaseLevel < 1 ? 1 : spec.BaseLevel;
+            if (targetLevel < 1) targetLevel = 1;
+            int delta = Math.Max(0, targetLevel - baseLevel);
+
+            _efkLevelField.SetValue(efk, targetLevel);
+
+            int abilityBonus = (spec.AbilityPointEveryNLevels > 0 && delta > 0)
+                ? (delta / spec.AbilityPointEveryNLevels)
+                : 0;
+
+            object abilities = _efkGetBaseAbilitiesMethod.Invoke(efk, null);
+            IEnumerable abList = abilities != null ? _bn2GetListMethod.Invoke(abilities, null) as IEnumerable : null;
+            if (abList != null)
+            {
+                foreach (object ab in abList)
+                {
+                    string abName = _toGetNameMethod.Invoke(ab, null) as string ?? string.Empty;
+                    int rawBase;
+                    if (!baseline.Abilities.TryGetValue(abName, out rawBase))
+                    {
+                        rawBase = (int)_statGetBaseMethod.Invoke(ab, null);
+                    }
+
+                    int configuredBase = rawBase;
+                    int overrideVal;
+                    if (spec.AbilityOverrides != null &&
+                        spec.AbilityOverrides.TryGetValue(abName, out overrideVal) &&
+                        overrideVal >= 1)
+                    {
+                        configuredBase = overrideVal;
+                    }
+
+                    bool isPhysical =
+                        abName.Equals("Strength", StringComparison.OrdinalIgnoreCase) ||
+                        abName.Equals("Dexterity", StringComparison.OrdinalIgnoreCase) ||
+                        abName.Equals("Agility", StringComparison.OrdinalIgnoreCase) ||
+                        abName.Equals("Constitution", StringComparison.OrdinalIgnoreCase) ||
+                        abName.Equals("Perception", StringComparison.OrdinalIgnoreCase);
+
+                    int finalVal = isPhysical ? (configuredBase + abilityBonus) : configuredBase;
+                    if (finalVal < 1) finalVal = 1;
+
+                    _statSetBaseMethod.Invoke(ab, new object[] { finalVal });
+                    _statSetModMethod.Invoke(ab, new object[] { finalVal });
+                }
+            }
+
+            float skillMult = spec.BaseSkillMultiplier < 0f ? 0f : spec.BaseSkillMultiplier;
+            int skillBonus = delta * Math.Max(0, spec.SkillPointsPerLevel);
+
+            object skills = _efkSkillsField.GetValue(efk);
+            IEnumerable skList = skills != null ? _echGetListMethod.Invoke(skills, null) as IEnumerable : null;
+            if (skList != null)
+            {
+                foreach (object sk in skList)
+                {
+                    string skName = _csnGetNameMethod.Invoke(sk, null) as string ?? string.Empty;
+                    int rawBase;
+                    if (!baseline.Skills.TryGetValue(skName, out rawBase))
+                    {
+                        rawBase = (int)_statGetBaseMethod.Invoke(sk, null);
+                    }
+
+                    int baseSkillAtLvl1;
+                    int overrideVal;
+                    if (spec.SkillOverrides != null &&
+                        spec.SkillOverrides.TryGetValue(skName, out overrideVal) &&
+                        overrideVal >= 0)
+                    {
+                        baseSkillAtLvl1 = overrideVal;
+                    }
+                    else
+                    {
+                        baseSkillAtLvl1 = (int)Math.Round(rawBase * skillMult);
+                    }
+
+                    bool isCombatSkill =
+                        skName.Equals("Melee", StringComparison.OrdinalIgnoreCase) ||
+                        skName.Equals("Dodge", StringComparison.OrdinalIgnoreCase) ||
+                        skName.Equals("Evasion", StringComparison.OrdinalIgnoreCase) ||
+                        skName.Equals("Stealth", StringComparison.OrdinalIgnoreCase);
+
+                    int finalBase = isCombatSkill ? (baseSkillAtLvl1 + skillBonus) : baseSkillAtLvl1;
+                    if (finalBase < 0) finalBase = 0;
+
+                    _statSetBaseMethod.Invoke(sk, new object[] { finalBase });
+                    _statSetModMethod.Invoke(sk, new object[] { finalBase });
+                    if (_csnRecalcMethod != null)
+                    {
+                        try
+                        {
+                            _csnRecalcMethod.Invoke(sk, new object[] { efk, null });
+                        }
+                        catch
+                        {
+                            // Fallback already set modified = finalBase above.
+                        }
+                    }
+                }
+            }
+
+            object nw = _efkGetCombatStatsMethod.Invoke(efk, null);
+            if (nw != null)
+            {
+                // Clear any hardcoded enemy MaxHP override so Level + CON formula always drives MaxHP
+                if (_nwFixedHealthField != null)
+                {
+                    _nwFixedHealthField.SetValue(nw, null);
+                }
+                if (_nwHealthModField != null)
+                {
+                    float hm = spec.HealthMultiplier > 0f ? spec.HealthMultiplier : 1f;
+                    _nwHealthModField.SetValue(nw, baseline.HealthModifier * hm);
+                }
+                _nwRecalcHealthMethod.Invoke(nw, null);
+            }
+
+            SetHealthRatio(efk, hpRatioToRestore);
+        }
+
+        public void GetCharacterStatsSummary(object efk, out string abilitiesLine, out string skillsLine)
+        {
+            abilitiesLine = string.Empty;
+            skillsLine = string.Empty;
+            if (efk == null) return;
+
+            var abMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            object abilities = _efkGetBaseAbilitiesMethod.Invoke(efk, null);
+            IEnumerable abList = abilities != null ? _bn2GetListMethod.Invoke(abilities, null) as IEnumerable : null;
+            if (abList != null)
+            {
+                foreach (object ab in abList)
+                {
+                    string name = _toGetNameMethod.Invoke(ab, null) as string;
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        abMap[name] = (int)_statGetModMethod.Invoke(ab, null);
+                    }
+                }
+            }
+
+            var skMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            object skills = _efkSkillsField.GetValue(efk);
+            IEnumerable skList = skills != null ? _echGetListMethod.Invoke(skills, null) as IEnumerable : null;
+            if (skList != null)
+            {
+                foreach (object sk in skList)
+                {
+                    string name = _csnGetNameMethod.Invoke(sk, null) as string;
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        skMap[name] = (int)_statGetModMethod.Invoke(sk, null);
+                    }
+                }
+            }
+
+            int str, dex, agi, con, per;
+            abMap.TryGetValue("Strength", out str);
+            abMap.TryGetValue("Dexterity", out dex);
+            abMap.TryGetValue("Agility", out agi);
+            abMap.TryGetValue("Constitution", out con);
+            abMap.TryGetValue("Perception", out per);
+            abilitiesLine = string.Format("STR {0} | DEX {1} | AGI {2} | CON {3} | PER {4}", str, dex, agi, con, per);
+
+            int melee, dodge, evasion, stealth;
+            skMap.TryGetValue("Melee", out melee);
+            skMap.TryGetValue("Dodge", out dodge);
+            skMap.TryGetValue("Evasion", out evasion);
+            skMap.TryGetValue("Stealth", out stealth);
+            skillsLine = string.Format("Melee {0} | Dodge {1} | Evasion {2} | Stealth {3}", melee, dodge, evasion, stealth);
+        }
+
+        /// <summary>
+        /// Legacy helper kept for compatibility; scales a character up to targetLevel.
         /// </summary>
         public void ScaleCharacterToLevel(object efk, int targetLevel, float hpRatioToRestore)
         {
             if (efk == null) return;
-            if (targetLevel < 1) targetLevel = 1;
-
-            int baseLevel = (int)_efkLevelField.GetValue(efk);
-            if (baseLevel < 1) baseLevel = 1;
-            int delta = targetLevel - baseLevel;
-
-            if (delta > 0)
+            CompanionStatsSnapshot snap = CaptureBaseStatsSnapshot(efk);
+            var spec = new CompanionStatsSpec
             {
-                _efkLevelField.SetValue(efk, targetLevel);
-
-                // Scale core physical abilities modestly (+1 every 3 levels)
-                int abilityBonus = delta / 3;
-                if (abilityBonus > 0)
-                {
-                    object abilities = _efkGetBaseAbilitiesMethod.Invoke(efk, null);
-                    IEnumerable abList = abilities != null ? _bn2GetListMethod.Invoke(abilities, null) as IEnumerable : null;
-                    if (abList != null)
-                    {
-                        foreach (object ab in abList)
-                        {
-                            string abName = _toGetNameMethod.Invoke(ab, null) as string ?? string.Empty;
-                            if (abName.Equals("Strength", StringComparison.OrdinalIgnoreCase) ||
-                                abName.Equals("Dexterity", StringComparison.OrdinalIgnoreCase) ||
-                                abName.Equals("Agility", StringComparison.OrdinalIgnoreCase) ||
-                                abName.Equals("Constitution", StringComparison.OrdinalIgnoreCase) ||
-                                abName.Equals("Perception", StringComparison.OrdinalIgnoreCase))
-                            {
-                                int curBase = (int)_statGetBaseMethod.Invoke(ab, null);
-                                int curMod = (int)_statGetModMethod.Invoke(ab, null);
-                                _statSetBaseMethod.Invoke(ab, new object[] { curBase + abilityBonus });
-                                _statSetModMethod.Invoke(ab, new object[] { curMod + abilityBonus });
-                            }
-                        }
-                    }
-                }
-
-                // Scale combat skills (+5 per level, matching Underrail's skill cap progression)
-                int skillBonus = delta * 5;
-                object skills = _efkSkillsField.GetValue(efk);
-                IEnumerable skList = skills != null ? _echGetListMethod.Invoke(skills, null) as IEnumerable : null;
-                if (skList != null)
-                {
-                    foreach (object sk in skList)
-                    {
-                        string skName = _csnGetNameMethod.Invoke(sk, null) as string ?? string.Empty;
-                        if (skName.Equals("Melee", StringComparison.OrdinalIgnoreCase) ||
-                            skName.Equals("Dodge", StringComparison.OrdinalIgnoreCase) ||
-                            skName.Equals("Evasion", StringComparison.OrdinalIgnoreCase) ||
-                            skName.Equals("Stealth", StringComparison.OrdinalIgnoreCase))
-                        {
-                            int curBase = (int)_statGetBaseMethod.Invoke(sk, null);
-                            int curMod = (int)_statGetModMethod.Invoke(sk, null);
-                            _statSetBaseMethod.Invoke(sk, new object[] { curBase + skillBonus });
-                            _statSetModMethod.Invoke(sk, new object[] { curMod + skillBonus });
-                        }
-                    }
-                }
-
-                object nw = _efkGetCombatStatsMethod.Invoke(efk, null);
-                if (nw != null)
-                {
-                    _nwRecalcHealthMethod.Invoke(nw, null);
-                }
-            }
-
-            SetHealthRatio(efk, hpRatioToRestore);
+                BaseLevel = snap.BlueprintLevel > 0 ? snap.BlueprintLevel : 1,
+                BaseSkillMultiplier = 1.0f,
+                SkillPointsPerLevel = 5,
+                AbilityPointEveryNLevels = 3,
+                HealthMultiplier = 1.0f
+            };
+            ApplyCompanionStats(efk, snap, spec, targetLevel, hpRatioToRestore);
         }
 
         public void AttachDialogAspect(object entity, string dialogModelName, string actorId)

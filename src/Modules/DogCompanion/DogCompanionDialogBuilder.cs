@@ -39,7 +39,9 @@ namespace DogCompanion
             bool passive,
             int level,
             int curHp,
-            int maxHp)
+            int maxHp,
+            string abilitiesSummary,
+            string skillsSummary)
         {
             object playerActor;
             object dogActor;
@@ -72,6 +74,14 @@ namespace DogCompanion
             string statusLine = string.Format(
                 "{0} looks up at you attentively, waiting for your signal.\r\n\r\n[Level {1} | HP: {2}/{3} | Mode: {4}]",
                 config.DogName, level, curHp, maxHp, modeText);
+            if (!string.IsNullOrEmpty(abilitiesSummary))
+            {
+                statusLine += "\r\n[" + abilitiesSummary + "]";
+            }
+            if (!string.IsNullOrEmpty(skillsSummary))
+            {
+                statusLine += "\r\n[" + skillsSummary + "]";
+            }
 
             object recruitedRoot = api.CreateDialogNode(statusLine, dogActor, playerActor);
             api.SetDialogRoot(dialog, recruitedRoot);
