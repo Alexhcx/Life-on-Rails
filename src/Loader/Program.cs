@@ -5,34 +5,29 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using HarmonyLib;
 using UnderrailModFramework;
 
 namespace UnderrailModLoader
 {
+    /// <summary>
+    /// Entry point with zero references to HarmonyLib or UnderrailModFramework so that
+    /// AppDomain.AssemblyResolve is always registered before any external assembly is bound.
+    /// </summary>
     internal static class Program
     {
         private static string _gameDir;
         private static string _modsRootDir;
         private static string _libsDir;
         private static string _modulesDir;
+        private static string _bepInExContainerDir;
+        private static string _bepInExRootDir;
         private static string _bepInExCoreDir;
         private static string _bepInExLauncherExe;
         private static bool _useBepInEx;
-
-        // State used during BepInEx coexistence callback
-        private static ModLogger _bepLogger;
-        private static List<IUnderrailModule> _bepLoadedModules;
-        private static bool _bepDryRun;
-        private static bool _bepModulesInitialized;
-        private static Harmony _bepBridgeHarmony;
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool AllocConsole();
-
-        [DllImport("kernel32.dll")]
-        private static extern IntPtr GetConsoleWindow();
 
         [STAThread]
         private static int Main(string[] args)
@@ -65,16 +60,169 @@ namespace UnderrailModLoader
             _modsRootDir = Path.Combine(_gameDir, "UnderrailMods");
             _libsDir = Path.Combine(_modsRootDir, "lib");
             _modulesDir = Path.Combine(_modsRootDir, "Modules");
-            _bepInExCoreDir = Path.Combine(_gameDir, "BepInEx", "core");
-            _bepInExLauncherExe = Path.Combine(_gameDir, "BepInEx.NET.Framework.Launcher.exe");
 
-            _useBepInEx = !noBepInEx &&
-                          File.Exists(_bepInExLauncherExe) &&
-                          File.Exists(Path.Combine(_bepInExCoreDir, "0Harmony.dll"));
+            bool bepConfigEnabled = ReadEnableBepInExSetting(Path.Combine(_modsRootDir, "modules.json"));
+            bool bepFound = TryFindBepInExInstallation(
+                _gameDir,
+                _modulesDir,
+                out _bepInExContainerDir,
+                out _bepInExRootDir,
+                out _bepInExCoreDir,
+                out _bepInExLauncherExe);
+
+            _useBepInEx = !noBepInEx && bepConfigEnabled && bepFound;
 
             AppDomain.CurrentDomain.AssemblyResolve += OnAssemblyResolve;
 
-            return RunBootstrap(gameArgs.ToArray(), dryRun);
+            return InvokeBootstrap(
+                _gameDir,
+                _modsRootDir,
+                _modulesDir,
+                _bepInExContainerDir,
+                _bepInExRootDir,
+                _bepInExCoreDir,
+                _bepInExLauncherExe,
+                _useBepInEx,
+                bepFound,
+                bepConfigEnabled,
+                noBepInEx,
+                gameArgs.ToArray(),
+                dryRun);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int InvokeBootstrap(
+            string gameDir,
+            string modsRootDir,
+            string modulesDir,
+            string bepInExContainerDir,
+            string bepInExRootDir,
+            string bepInExCoreDir,
+            string bepInExLauncherExe,
+            bool useBepInEx,
+            bool bepFound,
+            bool bepConfigEnabled,
+            bool noBepInEx,
+            string[] gameArgs,
+            bool dryRun)
+        {
+            return BootstrapRunner.Run(
+                gameDir,
+                modsRootDir,
+                modulesDir,
+                bepInExContainerDir,
+                bepInExRootDir,
+                bepInExCoreDir,
+                bepInExLauncherExe,
+                useBepInEx,
+                bepFound,
+                bepConfigEnabled,
+                noBepInEx,
+                gameArgs,
+                dryRun);
+        }
+
+        private static bool ReadEnableBepInExSetting(string configPath)
+        {
+            try
+            {
+                if (!File.Exists(configPath)) return true;
+                string raw = File.ReadAllText(configPath, Encoding.UTF8);
+                Match match = Regex.Match(
+                    raw,
+                    "\"EnableBepInEx\"\\s*:\\s*(true|false)",
+                    RegexOptions.IgnoreCase);
+                if (match.Success)
+                {
+                    return string.Equals(match.Groups[1].Value, "true", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch
+            {
+                // Default to enabled if modules.json cannot be pre-read.
+            }
+            return true;
+        }
+
+        private static bool TryFindBepInExInstallation(
+            string gameDir,
+            string modulesDir,
+            out string containerDir,
+            out string bepRootDir,
+            out string bepCoreDir,
+            out string launcherExe)
+        {
+            // 1. Prefer organized installation under UnderrailMods\Modules\<FolderName>\
+            if (Directory.Exists(modulesDir))
+            {
+                string[] subDirs = Directory.GetDirectories(modulesDir);
+                Array.Sort(subDirs, StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < subDirs.Length; i++)
+                {
+                    if (TryCheckBepInExContainer(subDirs[i], out containerDir, out bepRootDir, out bepCoreDir, out launcherExe))
+                    {
+                        return true;
+                    }
+                }
+
+                // 2. Also support placing BepInEx directly under UnderrailMods\Modules\
+                if (TryCheckBepInExContainer(modulesDir, out containerDir, out bepRootDir, out bepCoreDir, out launcherExe))
+                {
+                    return true;
+                }
+            }
+
+            // 3. Fallback to legacy installation in the game root directory
+            if (TryCheckBepInExContainer(gameDir, out containerDir, out bepRootDir, out bepCoreDir, out launcherExe))
+            {
+                return true;
+            }
+
+            containerDir = null;
+            bepRootDir = null;
+            bepCoreDir = null;
+            launcherExe = null;
+            return false;
+        }
+
+        private static bool TryCheckBepInExContainer(
+            string candidateDir,
+            out string containerDir,
+            out string bepRootDir,
+            out string bepCoreDir,
+            out string launcherExe)
+        {
+            if (!string.IsNullOrEmpty(candidateDir) && Directory.Exists(candidateDir))
+            {
+                string launcher = Path.Combine(candidateDir, "BepInEx.NET.Framework.Launcher.exe");
+                string root = Path.Combine(candidateDir, "BepInEx");
+                string core = Path.Combine(root, "core");
+                if (File.Exists(launcher) && File.Exists(Path.Combine(core, "0Harmony.dll")))
+                {
+                    containerDir = candidateDir;
+                    bepRootDir = root;
+                    bepCoreDir = core;
+                    launcherExe = launcher;
+                    return true;
+                }
+            }
+
+            containerDir = null;
+            bepRootDir = null;
+            bepCoreDir = null;
+            launcherExe = null;
+            return false;
+        }
+
+        internal static bool IsBepInExDirectory(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return false;
+
+            if (File.Exists(Path.Combine(dir, "BepInEx.NET.Framework.Launcher.exe"))) return true;
+            if (Directory.Exists(Path.Combine(dir, "BepInEx", "core"))) return true;
+            if (File.Exists(Path.Combine(dir, "core", "BepInEx.Core.dll"))) return true;
+
+            return false;
         }
 
         private static Assembly OnAssemblyResolve(object sender, ResolveEventArgs args)
@@ -97,7 +245,15 @@ namespace UnderrailModLoader
                 var candidates = new List<string>();
                 if (_useBepInEx)
                 {
-                    candidates.Add(Path.Combine(_bepInExCoreDir, simpleName + ".dll"));
+                    if (!string.IsNullOrEmpty(_bepInExCoreDir))
+                    {
+                        candidates.Add(Path.Combine(_bepInExCoreDir, simpleName + ".dll"));
+                    }
+                    if (!string.IsNullOrEmpty(_bepInExContainerDir))
+                    {
+                        candidates.Add(Path.Combine(_bepInExContainerDir, simpleName + ".dll"));
+                        candidates.Add(Path.Combine(_bepInExContainerDir, simpleName + ".exe"));
+                    }
                 }
 
                 // Never load UnderrailMods\lib\0Harmony.dll when BepInEx's 0Harmony.dll is active
@@ -123,6 +279,8 @@ namespace UnderrailModLoader
                 {
                     foreach (string subDir in Directory.GetDirectories(_modulesDir))
                     {
+                        if (IsBepInExDirectory(subDir)) continue;
+
                         string p = Path.Combine(subDir, simpleName + ".dll");
                         if (File.Exists(p))
                         {
@@ -137,10 +295,54 @@ namespace UnderrailModLoader
             }
             return null;
         }
+    }
 
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private static int RunBootstrap(string[] gameArgs, bool dryRun)
+    internal static class BootstrapRunner
+    {
+        private static string _gameDir;
+        private static string _modsRootDir;
+        private static string _modulesDir;
+        private static string _bepInExContainerDir;
+        private static string _bepInExRootDir;
+        private static string _bepInExCoreDir;
+        private static string _bepInExLauncherExe;
+
+        // State used during BepInEx coexistence callback
+        private static ModLogger _bepLogger;
+        private static List<IUnderrailModule> _bepLoadedModules;
+        private static bool _bepDryRun;
+        private static bool _bepModulesInitialized;
+        private static Harmony _bepBridgeHarmony;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool AllocConsole();
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetConsoleWindow();
+
+        internal static int Run(
+            string gameDir,
+            string modsRootDir,
+            string modulesDir,
+            string bepInExContainerDir,
+            string bepInExRootDir,
+            string bepInExCoreDir,
+            string bepInExLauncherExe,
+            bool useBepInEx,
+            bool bepFound,
+            bool bepConfigEnabled,
+            bool noBepInEx,
+            string[] gameArgs,
+            bool dryRun)
         {
+            _gameDir = gameDir;
+            _modsRootDir = modsRootDir;
+            _modulesDir = modulesDir;
+            _bepInExContainerDir = bepInExContainerDir;
+            _bepInExRootDir = bepInExRootDir;
+            _bepInExCoreDir = bepInExCoreDir;
+            _bepInExLauncherExe = bepInExLauncherExe;
+
             string logDir = Path.Combine(_modsRootDir, "logs");
             string logPath = Path.Combine(logDir, "modloader.log");
             try
@@ -175,12 +377,24 @@ namespace UnderrailModLoader
             {
                 Environment.CurrentDirectory = _gameDir;
 
-                if (_useBepInEx)
+                if (useBepInEx)
                 {
                     return RunWithBepInEx(gameArgs, dryRun, logger, loadedModules);
                 }
 
-                logger.Info("Running in standalone mode (BepInEx not detected or disabled via --no-bepinex).");
+                if (noBepInEx)
+                {
+                    logger.Info("Running in standalone mode (BepInEx disabled via --no-bepinex).");
+                }
+                else if (bepFound && !bepConfigEnabled)
+                {
+                    logger.Info("Running in standalone mode (BepInEx detected at '" + _bepInExContainerDir + "', disabled via modules.json EnableBepInEx=false).");
+                }
+                else
+                {
+                    logger.Info("Running in standalone mode (BepInEx not detected).");
+                }
+
                 logger.Info("Loading underrail.exe...");
                 Assembly gameAsm = Assembly.LoadFrom(underrailExe);
 
@@ -266,6 +480,8 @@ namespace UnderrailModLoader
             List<IUnderrailModule> loadedModules)
         {
             logger.Info("BepInEx detected! Starting in BepInEx coexistence mode (compatible with Flippy Switchy and other BepInEx plugins).");
+            logger.Info("BepInEx container: " + _bepInExContainerDir);
+            logger.Info("BepInEx root: " + _bepInExRootDir);
             logger.Info("BepInEx launcher: " + _bepInExLauncherExe);
 
             _bepLogger = logger;
@@ -333,7 +549,7 @@ namespace UnderrailModLoader
             setPlatform.Invoke(null, null);
 
             string virtualExePath = Path.Combine(_gameDir, Path.GetFileName(Assembly.GetExecutingAssembly().Location));
-            setExecutablePath.Invoke(null, new object[] { virtualExePath, null, null, false, null });
+            setExecutablePath.Invoke(null, new object[] { virtualExePath, _bepInExRootDir, null, false, null });
 
             if (localResolve != null)
             {
@@ -349,13 +565,19 @@ namespace UnderrailModLoader
                 TryAllocateBepInExConsole(bepCoreAsm, logger);
             }
 
-            // 2. Now safe to attach our HarmonyX postfix to AssemblyFixes.Execute (fires right after BepInEx loads plugins)
+            // 2. Attach HarmonyX bridge hooks:
+            //    - Prefix on Paths.SetExecutablePath preserves custom _bepInExRootDir when NetPreloader.Start
+            //      re-invokes SetExecutablePath(underrail.exe, null, ...)
+            //    - Postfix on AssemblyFixes.Execute initializes our modules right after BepInEx loads plugins
             _bepBridgeHarmony = new Harmony("underrail.modloader.bepinex.bridge");
             _bepBridgeHarmony.Patch(
+                setExecutablePath,
+                prefix: new HarmonyMethod(typeof(BootstrapRunner), "OnBepInExSetExecutablePathPrefix"));
+            _bepBridgeHarmony.Patch(
                 assemblyFixesExecute,
-                postfix: new HarmonyMethod(typeof(Program), "OnBepInExAssemblyFixesPostfix"));
+                postfix: new HarmonyMethod(typeof(BootstrapRunner), "OnBepInExAssemblyFixesPostfix"));
 
-            logger.Info("Hooked BepInEx AssemblyFixes.Execute; handing control to BepInEx preloader and plugin chainloader...");
+            logger.Info("Hooked BepInEx Paths.SetExecutablePath & AssemblyFixes.Execute; handing control to BepInEx preloader and plugin chainloader...");
 
             // 3. Run BepInEx preloader, plugin chainloader (FlippySwitchy etc.), our postfix, and underrail.exe
             preloaderMain.Invoke(null, new object[] { gameArgs });
@@ -367,6 +589,14 @@ namespace UnderrailModLoader
             }
 
             return 0;
+        }
+
+        private static void OnBepInExSetExecutablePathPrefix(ref string __1)
+        {
+            if (string.IsNullOrEmpty(__1) && !string.IsNullOrEmpty(_bepInExRootDir))
+            {
+                __1 = _bepInExRootDir;
+            }
         }
 
         private static void OnBepInExAssemblyFixesPostfix(Assembly __0)
@@ -389,7 +619,7 @@ namespace UnderrailModLoader
                     {
                         _bepBridgeHarmony.Patch(
                             ep,
-                            prefix: new HarmonyMethod(typeof(Program), "OnDryRunSkipGameEntryPrefix"));
+                            prefix: new HarmonyMethod(typeof(BootstrapRunner), "OnDryRunSkipGameEntryPrefix"));
                     }
                 }
                 else
@@ -474,13 +704,33 @@ namespace UnderrailModLoader
             }
 
             string configPath = Path.Combine(_modsRootDir, "modules.json");
+            bool configHasEnableBepInEx = true;
+            if (File.Exists(configPath))
+            {
+                try
+                {
+                    string rawConfig = File.ReadAllText(configPath, Encoding.UTF8);
+                    configHasEnableBepInEx = rawConfig.IndexOf("\"EnableBepInEx\"", StringComparison.OrdinalIgnoreCase) >= 0;
+                }
+                catch { }
+            }
+
             ModuleLoaderConfig config = JsonConfig.LoadOrCreate(configPath, ModuleLoaderConfig.CreateDefault, logger);
-            bool configDirty = false;
+            bool configDirty = !configHasEnableBepInEx;
 
             var dllFiles = new List<string>();
-            dllFiles.AddRange(Directory.GetFiles(_modulesDir, "*.dll", SearchOption.TopDirectoryOnly));
+            if (!Program.IsBepInExDirectory(_modulesDir))
+            {
+                dllFiles.AddRange(Directory.GetFiles(_modulesDir, "*.dll", SearchOption.TopDirectoryOnly));
+            }
+
             foreach (string subDir in Directory.GetDirectories(_modulesDir))
             {
+                if (Program.IsBepInExDirectory(subDir))
+                {
+                    logger.Info("Skipping BepInEx directory during framework module scan: " + subDir);
+                    continue;
+                }
                 dllFiles.AddRange(Directory.GetFiles(subDir, "*.dll", SearchOption.TopDirectoryOnly));
             }
 

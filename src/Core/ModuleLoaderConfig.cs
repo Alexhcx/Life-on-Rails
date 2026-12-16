@@ -10,11 +10,23 @@ namespace UnderrailModFramework
         public bool AutoDiscoverNewModules { get; set; }
 
         [DataMember(Order = 2)]
+        public bool EnableBepInEx { get; set; }
+
+        [DataMember(Order = 3)]
         public List<ModuleEntry> Modules { get; set; }
 
         public ModuleLoaderConfig()
         {
             AutoDiscoverNewModules = true;
+            EnableBepInEx = true;
+            Modules = new List<ModuleEntry>();
+        }
+
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context)
+        {
+            AutoDiscoverNewModules = true;
+            EnableBepInEx = true;
             Modules = new List<ModuleEntry>();
         }
 
@@ -22,7 +34,8 @@ namespace UnderrailModFramework
         {
             var cfg = new ModuleLoaderConfig
             {
-                AutoDiscoverNewModules = true
+                AutoDiscoverNewModules = true,
+                EnableBepInEx = true
             };
             cfg.Modules.Add(new ModuleEntry
             {
