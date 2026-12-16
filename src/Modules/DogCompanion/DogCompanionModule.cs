@@ -10,7 +10,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.5.0"; } }
+        public string Version { get { return "1.6.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -62,6 +62,7 @@ namespace DogCompanion
 
         // Cached runtime state for zero-overhead AI tick stealth synchronization & combat survival
         private static object _activeDogAi;
+        private static object _activeDogEfk;
         private static bool _dogFollowing;
         private static bool? _lastSyncedPlayerStealth;
         private static bool _dogPanickedThisCombat;
@@ -209,6 +210,13 @@ namespace DogCompanion
                     prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnPlayerDeathEventHandlerPrefix"));
             }
 
+            if (comp.RecalcHealthMethod != null)
+            {
+                context.Harmony.Patch(
+                    comp.RecalcHealthMethod,
+                    prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnRecalcHealthPrefix"));
+            }
+
             context.Harmony.Patch(
                 comp.StartDialogByNameMethod,
                 prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnStartDialogByNamePrefix"));
@@ -222,8 +230,8 @@ namespace DogCompanion
                 postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnDialogActionPostfix"));
 
             context.Logger.Info(string.Format(
-                "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}, BaseLevel={4}, MatchPlayerStealth={5}, PanicMode={6} (<={7}% HP, {8}t), RetreatHotkey='{9}'",
-                _config.DogName, _config.BlueprintPath, _config.FollowDistance, _config.ScaleWithPlayerLevel, _config.BaseLevel,
+                "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}, BaseLevel={4}, BaseHealth={5}, MatchPlayerStealth={6}, PanicMode={7} (<={8}% HP, {9}t), RetreatHotkey='{10}'",
+                _config.DogName, _config.BlueprintPath, _config.FollowDistance, _config.ScaleWithPlayerLevel, _config.BaseLevel, _config.BaseHealth,
                 _config.MatchPlayerStealth, _config.EnablePanicMode, _config.PanicHealthPercent, _config.PanicFearDurationTurns, _config.RetreatHotkey));
         }
 
@@ -305,6 +313,7 @@ namespace DogCompanion
                     {
                         comp.DespawnEntity(dog);
                         _activeDogAi = null;
+                        _activeDogEfk = null;
                         _lastSyncedPlayerStealth = null;
                     }
                 }
@@ -375,6 +384,7 @@ namespace DogCompanion
                 if (IsGauntletCompetitionZone(zoneName))
                 {
                     _activeDogAi = null;
+                    _activeDogEfk = null;
                     _lastSyncedPlayerStealth = null;
                     if (recruited && following)
                     {
@@ -453,6 +463,7 @@ namespace DogCompanion
                     if (comp.IsPlayerInVehicle())
                     {
                         _activeDogAi = null;
+                        _activeDogEfk = null;
                         _dogFollowing = true;
                         _lastSyncedPlayerStealth = null;
                         _context.Logger.Info(string.Format(
@@ -608,6 +619,8 @@ namespace DogCompanion
                     comp.SetCharacterFlag(efk, UnderrailGameApi.VanillaIgnorePlayerFriendlyFireFlag, true);
                     comp.SetCharacterPassive(efk, true);
                 }
+
+                _activeDogEfk = efk;
 
                 int targetLevel = ComputeTargetDogLevel(comp);
                 comp.ApplyCompanionStats(efk, _blueprintBaseline, BuildStatsSpec(), targetLevel, hpRatio);
@@ -1071,6 +1084,7 @@ namespace DogCompanion
                 }
 
                 _activeDogAi = null;
+                _activeDogEfk = null;
                 _lastSyncedPlayerStealth = null;
                 _dogRetreatActive = false;
                 _retreatMoveIssuedThisTurn = false;
@@ -1257,6 +1271,7 @@ namespace DogCompanion
                 comp.SetGlobalBool(KeyDowned, true);
                 comp.SetGlobalFloat(KeyHpRatio, 0f);
                 _activeDogAi = null;
+                _activeDogEfk = null;
                 _lastSyncedPlayerStealth = null;
 
                 _context.Logger.Info("Companion '" + _config.DogName + "' fell in combat and needs a doctor to revive.");
@@ -1271,6 +1286,42 @@ namespace DogCompanion
             {
                 _context.Logger.Error("Error in OnCharacterDiePostfix.", ex);
             }
+        }
+
+        private static bool OnRecalcHealthPrefix(object __instance)
+        {
+            if (_context == null || _config == null || _config.BaseHealth <= 0 || __instance == null) return true;
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+
+                object ownerEfk = comp.GetCharacterFromCombatStats(__instance);
+                if (ownerEfk == null) return true;
+
+                if (_activeDogEfk != null)
+                {
+                    if (!ReferenceEquals(ownerEfk, _activeDogEfk)) return true;
+                }
+                else
+                {
+                    object dog = FindDogInCurrentZone(comp);
+                    if (dog == null) return true;
+                    object dogEfk = api.GetCharacterFromAspect(comp.GetAmcAspect(dog));
+                    if (!ReferenceEquals(ownerEfk, dogEfk)) return true;
+                    _activeDogEfk = dogEfk;
+                }
+
+                if (comp.RecalculateHealthWithPlayerFormula(__instance, _config.BaseHealth, _config.HealthMultiplier))
+                {
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnRecalcHealthPrefix.", ex);
+            }
+            return true;
         }
 
         // --- Native Dialogue Hooks (Dog Menu & Universal Doctor Revival) ---
@@ -1598,6 +1649,8 @@ namespace DogCompanion
                 else
                 {
                     comp.DespawnEntity(dog);
+                    _activeDogAi = null;
+                    _activeDogEfk = null;
                 }
             }
 
@@ -1677,6 +1730,7 @@ namespace DogCompanion
             return new CompanionStatsSpec
             {
                 BaseLevel = _config.BaseLevel,
+                BaseHealth = _config.BaseHealth,
                 SkillPointsPerLevel = _config.SkillPointsPerLevel,
                 AbilityPointEveryNLevels = _config.AbilityPointEveryNLevels,
                 HealthMultiplier = _config.HealthMultiplier,

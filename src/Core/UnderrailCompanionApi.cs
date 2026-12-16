@@ -30,6 +30,7 @@ namespace UnderrailModFramework
     public sealed class CompanionStatsSpec
     {
         public int BaseLevel { get; set; }
+        public int BaseHealth { get; set; }
         public int SkillPointsPerLevel { get; set; }
         public int AbilityPointEveryNLevels { get; set; }
         public float HealthMultiplier { get; set; }
@@ -39,6 +40,7 @@ namespace UnderrailModFramework
         public CompanionStatsSpec()
         {
             BaseLevel = 1;
+            BaseHealth = -1;
             SkillPointsPerLevel = 5;
             AbilityPointEveryNLevels = 4;
             HealthMultiplier = 1.0f;
@@ -66,6 +68,7 @@ namespace UnderrailModFramework
         public MethodInfo DisembarkVehicleMethod { get; private set; }     // egp+a::ym(b0b, b0b, Dictionary<string,object>)
         public MethodInfo DismountDreadnoughtMethod { get; private set; }  // ef8+a::ym(b0b, b0b, Dictionary<string,object>)
         public MethodInfo PlayerDeathEventHandlerMethod { get; private set; } // dgz::cr(f8)
+        public MethodInfo RecalcHealthMethod { get; private set; }         // nw::h()
         public MethodInfo DogSitOrBarkCondMethod { get; private set; }     // eqf::e(TimeSpan, double)
         public MethodInfo DogStandOrScratchCondMethod { get; private set; }// eqf::b(TimeSpan, double)
         public MethodInfo FollowTargetStartActionMethod { get; private set; } // aqs::ru(TimeSpan, double)
@@ -171,10 +174,21 @@ namespace UnderrailModFramework
         private MethodInfo _csnGetNameMethod;          // csn::fh() -> string
         private MethodInfo _csnRecalcMethod;           // csn::a(efk, Nullable<int>)
         private FieldInfo _nwHealthVarField;           // nw::m (IBoundVariable<float>)
+        private FieldInfo _nwRegenRateField;           // nw::n (float)
         private FieldInfo _nwHealthModField;           // nw::o (float)
         private FieldInfo _nwFixedHealthField;         // nw::p (Nullable<int>)
+        private FieldInfo _nwTempHealthMultField;      // nw::q (double)
+        private FieldInfo _nwTempHealthFlatField;      // nw::r (int)
         private MethodInfo _nwRecalcHealthMethod;      // nw::h()
+        private MethodInfo _dzzGetOwnerMethod;         // dzz::a1() -> efk
+        private MethodInfo _efkIsDeadMethod;           // efk::p() -> bool
+        private MethodInfo _eufGetDifficultyMethod;    // euf::b() -> GameDifficultySettings
+        private FieldInfo _difficultyPlayerHealthModField; // GameDifficultySettings::PlayerHealthModifier
+        private float _healthPerLevel = 4f;            // aiy::a1
+        private float _healthPerCon = 4f;              // aiy::a2
+        private float _healthPerConPerLevel = 1.2f;    // aiy::a3
         private MethodInfo _bvGetMaxMethod;            // IBoundVariable<float>::zm()
+        private MethodInfo _bvSetMaxMethod;            // IBoundVariable<float>::zn(float)
         private MethodInfo _bvGetCurMethod;            // IBoundVariable<float>::zo()
         private MethodInfo _bvSetCurMethod;            // IBoundVariable<float>::zp(float)
 
@@ -512,11 +526,44 @@ namespace UnderrailModFramework
                 _statSetModMethod = statIntType.GetMethod("b", Any, null, new[] { typeof(int) }, null);
 
                 _nwHealthVarField = nwType.GetField("m", Any);
+                _nwRegenRateField = nwType.GetField("n", Any);
                 _nwHealthModField = nwType.GetField("o", Any);
                 _nwFixedHealthField = nwType.GetField("p", Any);
+                _nwTempHealthMultField = nwType.GetField("q", Any);
+                _nwTempHealthFlatField = nwType.GetField("r", Any);
                 _nwRecalcHealthMethod = nwType.GetMethod("h", Any, null, Type.EmptyTypes, null);
+                RecalcHealthMethod = _nwRecalcHealthMethod;
+                if (nwType.BaseType != null)
+                {
+                    _dzzGetOwnerMethod = nwType.BaseType.GetMethod("a1", Any, null, Type.EmptyTypes, null);
+                }
+                _efkIsDeadMethod = efkType.GetMethod("p", Any, null, Type.EmptyTypes, null);
+
+                Type eufType = _gameAsm.GetType("euf", false);
+                if (eufType != null)
+                {
+                    _eufGetDifficultyMethod = eufType.GetMethod("b", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, null, Type.EmptyTypes, null);
+                    if (_eufGetDifficultyMethod != null && _eufGetDifficultyMethod.ReturnType != null)
+                    {
+                        _difficultyPlayerHealthModField = _eufGetDifficultyMethod.ReturnType.GetField("PlayerHealthModifier", Any);
+                    }
+                }
+
+                Type aiyType = _gameAsm.GetType("aiy", false);
+                if (aiyType != null)
+                {
+                    BindingFlags staticAny = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+                    FieldInfo a1Field = aiyType.GetField("a1", staticAny);
+                    FieldInfo a2Field = aiyType.GetField("a2", staticAny);
+                    FieldInfo a3Field = aiyType.GetField("a3", staticAny);
+                    if (a1Field != null && a1Field.FieldType == typeof(float)) _healthPerLevel = (float)a1Field.GetValue(null);
+                    if (a2Field != null && a2Field.FieldType == typeof(float)) _healthPerCon = (float)a2Field.GetValue(null);
+                    if (a3Field != null && a3Field.FieldType == typeof(float)) _healthPerConPerLevel = (float)a3Field.GetValue(null);
+                }
+
                 Type bvFloatType = _nwHealthVarField.FieldType;
                 _bvGetMaxMethod = bvFloatType.GetMethod("zm", Any, null, Type.EmptyTypes, null);
+                _bvSetMaxMethod = bvFloatType.GetMethod("zn", Any, null, new[] { typeof(float) }, null);
                 _bvGetCurMethod = bvFloatType.GetMethod("zo", Any, null, Type.EmptyTypes, null);
                 _bvSetCurMethod = bvFloatType.GetMethod("zp", Any, null, new[] { typeof(float) }, null);
 
@@ -1822,15 +1869,147 @@ namespace UnderrailModFramework
                 {
                     _nwFixedHealthField.SetValue(nw, null);
                 }
-                if (_nwHealthModField != null)
+
+                if (spec.BaseHealth > 0 && RecalculateHealthWithPlayerFormula(nw, spec.BaseHealth, spec.HealthMultiplier))
                 {
-                    float hm = spec.HealthMultiplier > 0f ? spec.HealthMultiplier : 1f;
-                    _nwHealthModField.SetValue(nw, baseline.HealthModifier * hm);
+                    // Applied configurable BaseHealth + CON bonus + native player level-up health scaling.
                 }
-                _nwRecalcHealthMethod.Invoke(nw, null);
+                else
+                {
+                    if (_nwHealthModField != null)
+                    {
+                        float hm = spec.HealthMultiplier > 0f ? spec.HealthMultiplier : 1f;
+                        _nwHealthModField.SetValue(nw, baseline.HealthModifier * hm);
+                    }
+                    _nwRecalcHealthMethod.Invoke(nw, null);
+                }
             }
 
             SetHealthRatio(efk, hpRatioToRestore);
+        }
+
+        public object GetCharacterFromCombatStats(object nw)
+        {
+            if (nw == null || _dzzGetOwnerMethod == null) return null;
+            return _dzzGetOwnerMethod.Invoke(nw, null);
+        }
+
+        public float GetPlayerDifficultyHealthModifier()
+        {
+            if (_eufGetDifficultyMethod == null || _difficultyPlayerHealthModField == null) return 1.0f;
+            try
+            {
+                object diff = _eufGetDifficultyMethod.Invoke(null, null);
+                if (diff != null)
+                {
+                    float mod = (float)_difficultyPlayerHealthModField.GetValue(diff);
+                    if (mod > 0f) return mod;
+                }
+            }
+            catch
+            {
+                // Fall back to 1.0f if difficulty service is not yet available.
+            }
+            return 1.0f;
+        }
+
+        public int GetEffectiveAbilityValue(object efk, string abilityName, int fallback)
+        {
+            if (efk == null || string.IsNullOrEmpty(abilityName)) return fallback;
+            object abilities = _efkGetBaseAbilitiesMethod.Invoke(efk, null);
+            IEnumerable abList = abilities != null ? _bn2GetListMethod.Invoke(abilities, null) as IEnumerable : null;
+            if (abList != null)
+            {
+                foreach (object ab in abList)
+                {
+                    string name = _toGetNameMethod.Invoke(ab, null) as string;
+                    if (!string.IsNullOrEmpty(name) && name.Equals(abilityName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return (int)_statGetModMethod.Invoke(ab, null);
+                    }
+                }
+            }
+            return fallback;
+        }
+
+        /// <summary>
+        /// Recalculates a companion's MaxHP using Underrail's native player MaxHP formula from nw::h():
+        ///   raw = (baseHealth + CON * 4 + Level * (4 + 1.2 * CON)) * PlayerDifficultyHealthModifier * healthMultiplier
+        ///   maxHp = Math.Max(1, (int)(raw * nw.q) + nw.r)
+        /// Preserves current HP ratio and honors active temporary MaxHP buffs/debuffs (nw.q / nw.r) without NPC rounding-to-10.
+        /// </summary>
+        public bool RecalculateHealthWithPlayerFormula(object nw, int baseHealth, float healthMultiplier)
+        {
+            if (nw == null || baseHealth <= 0 || _nwHealthVarField == null || _bvGetMaxMethod == null ||
+                _bvSetMaxMethod == null || _bvGetCurMethod == null || _bvSetCurMethod == null || _dzzGetOwnerMethod == null)
+            {
+                return false;
+            }
+
+            object efk = _dzzGetOwnerMethod.Invoke(nw, null);
+            if (efk == null) return false;
+
+            object bv = _nwHealthVarField.GetValue(nw);
+            if (bv == null) return false;
+
+            float oldMax = (float)_bvGetMaxMethod.Invoke(bv, null);
+            float oldCur = (float)_bvGetCurMethod.Invoke(bv, null);
+            bool isDead = _efkIsDeadMethod != null && (bool)_efkIsDeadMethod.Invoke(efk, null);
+            bool wasDead = isDead || oldCur <= 0f;
+            float hpRatio = oldMax > 0f ? (oldCur / oldMax) : 1f;
+
+            int effectiveCon = GetEffectiveAbilityValue(efk, "Constitution", 5);
+            int level = GetCharacterLevel(efk);
+            if (level < 1) level = 1;
+
+            float playerDiffMod = GetPlayerDifficultyHealthModifier();
+            float customMult = healthMultiplier > 0f ? healthMultiplier : 1f;
+            float totalMod = playerDiffMod * customMult;
+
+            if (_nwHealthModField != null)
+            {
+                _nwHealthModField.SetValue(nw, totalMod);
+            }
+
+            float rawHp = (baseHealth + effectiveCon * _healthPerCon + level * (_healthPerLevel + _healthPerConPerLevel * effectiveCon)) * totalMod;
+
+            double tempMult = 1.0;
+            if (_nwTempHealthMultField != null)
+            {
+                double qVal = (double)_nwTempHealthMultField.GetValue(nw);
+                if (qVal > 0.0) tempMult = qVal;
+            }
+
+            int tempFlat = 0;
+            if (_nwTempHealthFlatField != null)
+            {
+                tempFlat = (int)_nwTempHealthFlatField.GetValue(nw);
+            }
+
+            float newMax = Math.Max(1f, (float)((int)((double)rawHp * tempMult) + tempFlat));
+            _bvSetMaxMethod.Invoke(bv, new object[] { newMax });
+
+            if (newMax != oldMax)
+            {
+                float scaledCur = (float)(int)(hpRatio * newMax);
+                _bvSetCurMethod.Invoke(bv, new object[] { scaledCur });
+            }
+
+            if (!wasDead)
+            {
+                float curNow = (float)_bvGetCurMethod.Invoke(bv, null);
+                if (curNow <= 0f)
+                {
+                    _bvSetCurMethod.Invoke(bv, new object[] { 1f });
+                }
+            }
+
+            if (_nwRegenRateField != null)
+            {
+                _nwRegenRateField.SetValue(nw, 2f);
+            }
+
+            return true;
         }
 
         public void GetCharacterStatsSummary(object efk, out string abilitiesLine, out string skillsLine)
