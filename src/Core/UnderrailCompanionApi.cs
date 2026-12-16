@@ -62,6 +62,8 @@ namespace UnderrailModFramework
         public MethodInfo LoadGameMethod { get; private set; }             // d6f::ari(string, bool)
         public MethodInfo AiCreateBehaviorMethod { get; private set; }     // bm6::h()
         public MethodInfo AiUpdateTickMethod { get; private set; }         // bm6::a(TimeSpan, TimeSpan)
+        public MethodInfo AiCombatUpdateMethod { get; private set; }       // bm6::b(eds)
+        public MethodInfo PlayfieldKeyDownMethod { get; private set; }     // dka::a(object, ane)
         public MethodInfo DogSitOrBarkCondMethod { get; private set; }     // eqf::e(TimeSpan, double)
         public MethodInfo DogStandOrScratchCondMethod { get; private set; }// eqf::b(TimeSpan, double)
         public MethodInfo FollowTargetStartActionMethod { get; private set; } // aqs::ru(TimeSpan, double)
@@ -215,6 +217,34 @@ namespace UnderrailModFramework
         private MethodInfo _avCanExecuteMethod;        // av::yw() -> bool
         private MethodInfo _cpExecuteAbilityMethod;    // cp::a(bl6, c5x, bool) -> aty
 
+        // Fear (Panic Mode), Combat Retreat AI, and Hotkey API
+        public bool HasFearApi { get; private set; }
+        public bool HasCombatRetreatApi { get; private set; }
+        public bool HasHotkeyApi { get; private set; }
+        private FieldInfo _cbgIsFearedField;           // cbg::i (bool)
+        private FieldInfo _cbgIsStunnedField;          // cbg::a (bool)
+        private FieldInfo _cbgIsIncapacitatedField;    // cbg::c (bool)
+        private MethodInfo _efkGetStatusMgrMethod;     // efk::a7() -> br5
+        private MethodInfo _br5AddStatusMethod;        // br5::a(els, bool, bool, bool) -> ea4
+        private ConstructorInfo _axoFearCtor;          // axo::.ctor(int, object)
+        private FieldInfo _turnDurationMsField;        // d0u::b (static int)
+
+        private MethodInfo _getCombatServiceMethod;    // bpo::GetService<d02>()
+        private MethodInfo _d02GetCombatantMethod;     // d02::ahu(efk) -> d4n
+        private MethodInfo _d02GetActiveCombatantMethod;// d02::ahe() -> d4n
+        private MethodInfo _d02GetTurnStateMethod;     // d02::ahi() -> bh3 (1 = active)
+        private MethodInfo _d4nEndTurnMethod;          // d4n::f()
+        private MethodInfo _nyGetCurrentActionMethod;  // ny::a() -> bgn
+        private MethodInfo _entityGetAspectAleMethod;  // b0b::GetAspect<ale>()
+        private MethodInfo _aleMoveToTileMethod;       // ale::a(ak1, double, int, int, bool) -> djk
+        private MethodInfo _audGetTileAtMethod;        // aud::a(int, int) -> ak1
+
+        private FieldInfo _aneKeyField;                // ane::a (Keys)
+        private FieldInfo _aneModifiersField;          // ane::b (List<Keys>)
+        private MethodInfo _dkaIsInputBlockedMethod;   // dka::alg() -> bool
+        private FieldInfo _dkaSubInterfaceField;       // dka::g (e26)
+        private MethodInfo _subInterfaceIsOpenMethod;  // LocaleSubInterfaceController::j() -> bool
+
         // Dialog aspect & DialogModel
         private ConstructorInfo _bn5Ctor;              // bn5::.ctor(c5x)
         private MethodInfo _bn5SetDialogNameMethod;    // bn5::b(string)
@@ -310,6 +340,16 @@ namespace UnderrailModFramework
                 LoadGameMethod = d6fType.GetMethod("ari", Any, null, new[] { typeof(string), typeof(bool) }, null);
                 AiCreateBehaviorMethod = _bm6Type.GetMethod("h", Any, null, Type.EmptyTypes, null);
                 AiUpdateTickMethod = _bm6Type.GetMethod("a", Any, null, new[] { typeof(TimeSpan), typeof(TimeSpan) }, null);
+                Type edsType = _gameAsm.GetType("eds", false);
+                if (edsType != null)
+                {
+                    AiCombatUpdateMethod = _bm6Type.GetMethod("b", Any, null, new[] { edsType }, null);
+                }
+                Type aneType = _gameAsm.GetType("ane", false);
+                if (aneType != null)
+                {
+                    PlayfieldKeyDownMethod = dkaType.GetMethod("a", Any, null, new[] { typeof(object), aneType }, null);
+                }
                 Type eqfType = _gameAsm.GetType("eqf", false);
                 if (eqfType != null)
                 {
@@ -499,6 +539,7 @@ namespace UnderrailModFramework
 
                 // Stealth sync API
                 ResolveStealthSymbols(efkType, amcType, Any);
+                ResolveFearRetreatAndHotkeySymbols(bpoType, efkType, dkaType, genericGetService, Any, AnyFlat);
 
                 // Dialog aspect & DialogModel
                 _bn5Ctor = _bn5Type.GetConstructor(Any, null, new[] { _c5xType }, null);
@@ -933,6 +974,289 @@ namespace UnderrailModFramework
 
             object action = _cpExecuteAbilityMethod.Invoke(null, new object[] { invocation, entity, false });
             return action != null;
+        }
+
+        // --- Fear (Panic Mode), Combat Retreat AI, and Hotkey Helpers ---
+
+        private void ResolveFearRetreatAndHotkeySymbols(
+            Type bpoType,
+            Type efkType,
+            Type dkaType,
+            MethodInfo genericGetService,
+            BindingFlags any,
+            BindingFlags anyFlat)
+        {
+            try
+            {
+                // 1. Fear status (axo) & status flags (cbg)
+                Type cbgType = _gameAsm.GetType("cbg", false);
+                Type br5Type = _gameAsm.GetType("br5", false);
+                Type elsType = _gameAsm.GetType("els", false);
+                Type axoType = _gameAsm.GetType("axo", false);
+                Type d0uType = _gameAsm.GetType("d0u", false);
+
+                if (cbgType != null)
+                {
+                    _cbgIsFearedField = cbgType.GetField("i", any);
+                    _cbgIsStunnedField = cbgType.GetField("a", any);
+                    _cbgIsIncapacitatedField = cbgType.GetField("c", any);
+                }
+                _efkGetStatusMgrMethod = efkType.GetMethod("a7", any, null, Type.EmptyTypes, null);
+                if (br5Type != null && elsType != null)
+                {
+                    _br5AddStatusMethod = br5Type.GetMethod("a", any, null, new[] { elsType, typeof(bool), typeof(bool), typeof(bool) }, null);
+                }
+                if (axoType != null)
+                {
+                    _axoFearCtor = axoType.GetConstructor(any, null, new[] { typeof(int), typeof(object) }, null);
+                }
+                if (d0uType != null)
+                {
+                    _turnDurationMsField = d0uType.GetField("b", any);
+                }
+
+                HasFearApi =
+                    _efkGetStatusMgrMethod != null &&
+                    _br5AddStatusMethod != null &&
+                    _axoFearCtor != null &&
+                    _turnDurationMsField != null;
+
+                // 2. Combat retreat AI (d02, d4n, ny, ale, ak1, aud)
+                Type d02Type = _gameAsm.GetType("d02", false);
+                Type d4nType = _gameAsm.GetType("d4n", false);
+                Type nyType = _gameAsm.GetType("ny", false);
+                Type aleType = _gameAsm.GetType("ale", false);
+                Type ak1Type = _gameAsm.GetType("ak1", false);
+
+                if (d02Type != null && genericGetService != null)
+                {
+                    _getCombatServiceMethod = genericGetService.MakeGenericMethod(d02Type);
+                    _d02GetCombatantMethod = d02Type.GetMethod("ahu", any, null, new[] { efkType }, null);
+                    _d02GetActiveCombatantMethod = d02Type.GetMethod("ahe", any, null, Type.EmptyTypes, null);
+                    _d02GetTurnStateMethod = d02Type.GetMethod("ahi", any, null, Type.EmptyTypes, null);
+                }
+                if (d4nType != null)
+                {
+                    _d4nEndTurnMethod = d4nType.GetMethod("f", any, null, Type.EmptyTypes, null);
+                }
+                if (nyType != null)
+                {
+                    _nyGetCurrentActionMethod = nyType.GetMethod("a", any, null, Type.EmptyTypes, null);
+                }
+                if (aleType != null && ak1Type != null)
+                {
+                    MethodInfo genericGetAspect = null;
+                    foreach (MethodInfo mi in _b0bType.GetMethods(anyFlat))
+                    {
+                        if (mi.Name == "GetAspect" && mi.IsGenericMethodDefinition && mi.GetParameters().Length == 0)
+                        {
+                            genericGetAspect = mi;
+                            break;
+                        }
+                    }
+                    if (genericGetAspect != null)
+                    {
+                        _entityGetAspectAleMethod = genericGetAspect.MakeGenericMethod(aleType);
+                    }
+                    _aleMoveToTileMethod = aleType.GetMethod("a", any, null, new[] { ak1Type, typeof(double), typeof(int), typeof(int), typeof(bool) }, null);
+                }
+                if (_audType != null)
+                {
+                    _audGetTileAtMethod = _audType.GetMethod("a", any, null, new[] { typeof(int), typeof(int) }, null);
+                }
+
+                HasCombatRetreatApi =
+                    AiCombatUpdateMethod != null &&
+                    _getCombatServiceMethod != null &&
+                    _d02GetCombatantMethod != null &&
+                    _d02GetActiveCombatantMethod != null &&
+                    _d02GetTurnStateMethod != null &&
+                    _d4nEndTurnMethod != null &&
+                    _entityGetAspectNyMethod != null &&
+                    _nyGetCurrentActionMethod != null &&
+                    _entityGetAspectAleMethod != null &&
+                    _aleMoveToTileMethod != null &&
+                    _audGetTileAtMethod != null;
+
+                // 3. Playfield Hotkey API (dka::a(object, ane))
+                Type aneType = _gameAsm.GetType("ane", false);
+                if (aneType != null)
+                {
+                    _aneKeyField = aneType.GetField("a", any);
+                    _aneModifiersField = aneType.GetField("b", any);
+                }
+                if (dkaType != null)
+                {
+                    _dkaIsInputBlockedMethod = dkaType.GetMethod("alg", any, null, Type.EmptyTypes, null);
+                    _dkaSubInterfaceField = dkaType.GetField("g", any);
+                    if (_dkaSubInterfaceField != null)
+                    {
+                        _subInterfaceIsOpenMethod = _dkaSubInterfaceField.FieldType.GetMethod("j", anyFlat, null, Type.EmptyTypes, null);
+                    }
+                }
+
+                HasHotkeyApi =
+                    PlayfieldKeyDownMethod != null &&
+                    _aneKeyField != null;
+
+                _logger.Info(string.Format(
+                    "Companion survival APIs resolved: Fear={0}, CombatRetreat={1}, Hotkey={2}.",
+                    HasFearApi, HasCombatRetreatApi, HasHotkeyApi));
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("Failed to resolve companion survival APIs: " + ex.Message);
+            }
+        }
+
+        public bool IsCharacterFeared(object efk)
+        {
+            if (efk == null || _efkGetStatusFlagsMethod == null || _cbgIsFearedField == null) return false;
+            object statusFlags = _efkGetStatusFlagsMethod.Invoke(efk, null);
+            return statusFlags != null && (bool)_cbgIsFearedField.GetValue(statusFlags);
+        }
+
+        public bool IsCharacterIncapacitated(object efk)
+        {
+            if (efk == null || _efkGetStatusFlagsMethod == null) return false;
+            object statusFlags = _efkGetStatusFlagsMethod.Invoke(efk, null);
+            if (statusFlags == null) return false;
+            bool stunned = _cbgIsStunnedField != null && (bool)_cbgIsStunnedField.GetValue(statusFlags);
+            bool incap = _cbgIsIncapacitatedField != null && (bool)_cbgIsIncapacitatedField.GetValue(statusFlags);
+            return stunned || incap;
+        }
+
+        /// <summary>
+        /// Applies Underrail's native Fear status effect (axo) for the specified number of combat turns.
+        /// </summary>
+        public bool ApplyFearStatus(object efk, int durationTurns, object fearSourceOrNull = null)
+        {
+            if (!HasFearApi || efk == null || durationTurns <= 0) return false;
+            object statusMgr = _efkGetStatusMgrMethod.Invoke(efk, null);
+            if (statusMgr == null) return false;
+
+            int turnMs = (int)_turnDurationMsField.GetValue(null);
+            if (turnMs <= 0) turnMs = 5000;
+            int totalMs = durationTurns * turnMs;
+
+            object fearStatus = _axoFearCtor.Invoke(new object[] { totalMs, fearSourceOrNull });
+            if (fearStatus == null) return false;
+
+            _br5AddStatusMethod.Invoke(statusMgr, new object[] { fearStatus, false, false, false });
+            return true;
+        }
+
+        public bool IsCharactersActiveCombatTurn(object efk, out object combatant)
+        {
+            combatant = null;
+            if (!HasCombatRetreatApi || efk == null) return false;
+
+            object combatService = _getCombatServiceMethod.Invoke(null, null);
+            if (combatService == null) return false;
+
+            object myCombatant = _d02GetCombatantMethod.Invoke(combatService, new object[] { efk });
+            if (myCombatant == null) return false;
+
+            object activeCombatant = _d02GetActiveCombatantMethod.Invoke(combatService, null);
+            if (!ReferenceEquals(myCombatant, activeCombatant)) return false;
+
+            object turnState = _d02GetTurnStateMethod.Invoke(combatService, null);
+            if (turnState == null || Convert.ToInt32(turnState) != 1) return false;
+
+            combatant = myCombatant;
+            return true;
+        }
+
+        public bool IsEntityExecutingAction(object entity)
+        {
+            if (entity == null || _entityGetAspectNyMethod == null || _nyGetCurrentActionMethod == null) return false;
+            object ny = _entityGetAspectNyMethod.Invoke(entity, null);
+            if (ny == null) return false;
+            return _nyGetCurrentActionMethod.Invoke(ny, null) != null;
+        }
+
+        public void EndCombatTurn(object combatant)
+        {
+            if (combatant == null || _d4nEndTurnMethod == null) return;
+            _d4nEndTurnMethod.Invoke(combatant, null);
+        }
+
+        /// <summary>
+        /// Issues Underrail's native turn-based combat movement (ale::a) toward a free tile next to targetPos.
+        /// </summary>
+        public bool TryIssueCombatMoveNear(object moverEntity, object area, object targetPos)
+        {
+            if (!HasCombatRetreatApi || moverEntity == null || area == null || targetPos == null) return false;
+
+            object ale = _entityGetAspectAleMethod.Invoke(moverEntity, null);
+            if (ale == null) return false;
+
+            object freePos = _findFreeTileMethod.Invoke(null, new object[] { area, targetPos, moverEntity, null });
+            if (freePos == null) freePos = targetPos;
+
+            float x, y, z;
+            ReadVector3(freePos, out x, out y, out z);
+            object tile = _audGetTileAtMethod.Invoke(area, new object[] { (int)x, (int)y });
+            if (tile == null) return false;
+
+            object moveAction = _aleMoveToTileMethod.Invoke(ale, new object[] { tile, 0.0, 1, 0, true });
+            return moveAction != null;
+        }
+
+        public bool IsHotkeyInputBlocked(object dkaInstance)
+        {
+            if (dkaInstance == null) return false;
+            try
+            {
+                if (_dkaSubInterfaceField != null && _subInterfaceIsOpenMethod != null)
+                {
+                    object sub = _dkaSubInterfaceField.GetValue(dkaInstance);
+                    if (sub != null && (bool)_subInterfaceIsOpenMethod.Invoke(sub, null))
+                    {
+                        return true;
+                    }
+                }
+                if (_dkaIsInputBlockedMethod != null && (bool)_dkaIsInputBlockedMethod.Invoke(dkaInstance, null))
+                {
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public bool TryReadKeyEvent(object aneArgs, out string keyName, out bool hasModifiers)
+        {
+            keyName = null;
+            hasModifiers = false;
+            if (!HasHotkeyApi || aneArgs == null) return false;
+
+            object keyObj = _aneKeyField.GetValue(aneArgs);
+            if (keyObj == null) return false;
+            keyName = keyObj.ToString();
+
+            if (_aneModifiersField != null)
+            {
+                IList pressed = _aneModifiersField.GetValue(aneArgs) as IList;
+                if (pressed != null)
+                {
+                    for (int i = 0; i < pressed.Count; i++)
+                    {
+                        string k = pressed[i] != null ? pressed[i].ToString() : null;
+                        if (string.Equals(k, "LeftControl", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(k, "RightControl", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(k, "LeftAlt", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(k, "RightAlt", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(k, "LeftShift", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(k, "RightShift", StringComparison.OrdinalIgnoreCase))
+                        {
+                            hasModifiers = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            return !string.IsNullOrEmpty(keyName);
         }
 
         /// <summary>

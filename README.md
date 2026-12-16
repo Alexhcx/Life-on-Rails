@@ -141,6 +141,9 @@ Adds a recruitable dog companion right outside your quarters at the start of the
 - **Native Command Dialogue**: Talk to your dog at any time to inspect his Level, HP, all 7 Abilities (`STR/DEX/AGI/CON/PER/WIL/INT`, showing `Base (Effective)` when buffed/debuffed), and Skills in Underrail character-sheet format (`Base (Effective)` for `Melee`, `Dodge`, `Evasion`, `Stealth`), tell him to **Follow me** or **Wait right here** (sits cleanly when waiting and stays standing smoothly while following), toggle **Aggressive / Passive** combat stance, **Pet** him, or **Dismiss** him back to your quarters at SGS Level 5.
 - **Cross-Zone Persistence**: Companion state, wait location, and HP are stored directly in Underrail's save-game global properties so they travel cleanly across zones and saves without duplicating entities.
 - **Synchronized Stealth**: When `MatchPlayerStealth` is enabled (`true` by default), the dog automatically enters and exits Underrail's native Stealth Mode (including the pulsing dark translucent stealth visual effect) whenever you toggle stealth while he is following you, using his own `Stealth` skill.
+- **Panic Mode & Combat Retreat Hotkey**:
+  - **Panic Mode**: When the dog drops to or below `PanicHealthPercent` HP (`25%` by default) during combat, he automatically receives Underrail's native **Fear** status for `PanicFearDurationTurns` (`2` turns by default) and flees from danger (triggers once per combat).
+  - **Combat Retreat Hotkey**: Press `RetreatHotkey` (default `K`, works only in combat) to make the player shout `"Get back, <DogName>!"` overhead and order the dog to retreat to your side and stay close instead of charging enemies (press again to resume attacking; resets automatically when combat ends).
 - **Level-1 Baseline, Configurable Stats & Automatic Leveling**: Starts at **Level 1** with curated default companion abilities (`STR 7, DEX 8, AGI 10, CON 6, PER 3, WIL 3, INT 3`) and base skills (`Melee 15, Dodge 20, Evasion 20, Stealth 15`). When added to an existing save (or as you level up), automatically scales up to match the player's level. Base abilities, base skills, HP multiplier, and per-level growth are all customizable in `config.json`.
 - **Non-Permanent Death & Universal Doctor Revival**: If your dog falls in combat, he stays downed until you talk to **any doctor** in the game (e.g., Dr. Pasquale at SGS, Dr. Mordre, Dr. Oliver, Formedicator, etc.) and select `"My dog is hurt! Can you heal him?"` to revive and respawn him at full health beside you (also works to heal an injured dog).
 
@@ -176,7 +179,12 @@ Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config
   "HealOnZoneTransition": false,
   "ShowCombatLogMessages": true,
   "DoctorHealDialogLine": "My dog is hurt! Can you heal him?",
-  "MatchPlayerStealth": true
+  "MatchPlayerStealth": true,
+  "EnablePanicMode": true,
+  "PanicHealthPercent": 25,
+  "PanicFearDurationTurns": 2,
+  "RetreatHotkey": "K",
+  "RetreatPlayerBark": "Get back, {0}!"
 }
 ```
 
@@ -196,6 +204,11 @@ Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config
 - **`ShowCombatLogMessages`** *(default `true`)*: Posts status notifications (recruitment, stance/follow changes, downed warning, doctor revival) to Underrail's combat log.
 - **`DoctorHealDialogLine`** *(default `"My dog is hurt! Can you heal him?"`)*: Dialogue choice text injected into doctor conversations when the dog is injured or downed.
 - **`MatchPlayerStealth`** *(default `true`)*: Automatically toggles native Stealth Mode on the dog when the player enters or exits stealth while the dog is following (uses the dog's own Stealth skill).
+- **`EnablePanicMode`** *(default `true`)*: Triggers Panic Mode (native **Fear** status so the dog flees) once per combat when the dog drops to or below `PanicHealthPercent` HP.
+- **`PanicHealthPercent`** *(default `25`)*: HP percentage threshold (`1`–`99`) at which Panic Mode triggers during combat.
+- **`PanicFearDurationTurns`** *(default `2`)*: Number of combat turns the native **Fear** status lasts when Panic Mode triggers.
+- **`RetreatHotkey`** *(default `"K"`)*: Configurable keyboard key (XNA `Keys` name such as `"K"`, `"J"`, `"U"`, `"F6"`; set `""` to disable) that works **only in combat** to recall the dog back beside the player and keep him close (press again to resume attacking).
+- **`RetreatPlayerBark`** *(default `"Get back, {0}!"`)*: Configurable overhead comment spoken by the player when activating the retreat hotkey (`{0}` is replaced by `DogName`; set `""` to disable).
 
 ---
 
