@@ -32,7 +32,7 @@ namespace RandomEnemyTargeting
         public bool ReevaluateEachTurn { get; set; }
 
         /// <summary>
-        /// Percentage chance (0 to 100, default 25) on turns 2+ that an enemy re-rolls its target
+        /// Percentage chance (0 to 100, default 75) on turns 2+ that an enemy re-rolls its target
         /// at the start of its turn when ReevaluateEachTurn is true.
         /// At 100, the enemy picks uniformly at random among all eligible targets every turn.
         /// </summary>
@@ -76,7 +76,7 @@ namespace RandomEnemyTargeting
             OnlyHostileToPlayer = true;
             PreferVisibleTargets = true;
             ReevaluateEachTurn = true;
-            ReevaluateChancePercent = 25;
+            ReevaluateChancePercent = 75;
             MaxTargetDistance = 0.0f;
             RespectScriptedTargets = true;
             DebugLogTargetChoices = false;
