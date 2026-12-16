@@ -159,7 +159,6 @@ Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config
   "FollowDistance": 2.5,
   "ScaleWithPlayerLevel": true,
   "BaseLevel": 1,
-  "BaseSkillMultiplier": 0.5,
   "SkillPointsPerLevel": 5,
   "AbilityPointEveryNLevels": 4,
   "HealthMultiplier": 1.0,
@@ -196,12 +195,11 @@ Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config
 - **`FollowDistance`** *(default `2.5`)*: Target tile distance maintained by the `FollowTarget` AI behavior while following the player.
 - **`ScaleWithPlayerLevel`** *(default `true`)*: Automatically matches the dog's level to the player's level (including when added to an existing mid-game save). When `false`, the dog stays at `BaseLevel`.
 - **`BaseLevel`** *(default `1`)*: Starting level of the dog companion (overrides the vanilla enemy dog blueprint's Level 4).
-- **`BaseSkillMultiplier`** *(default `0.5`)*: Fallback multiplier applied to any vanilla enemy dog skill left at `-1` in `BaseSkills`.
 - **`SkillPointsPerLevel`** *(default `5`)*: Combat skill points (`Melee`, `Dodge`, `Evasion`, `Stealth`) added per level above `BaseLevel`.
 - **`AbilityPointEveryNLevels`** *(default `4`)*: Adds `+1` to core physical abilities (`Strength`, `Dexterity`, `Agility`, `Constitution`, `Perception`) every N levels above `BaseLevel` (`0` = disabled).
 - **`HealthMultiplier`** *(default `1.0`)*: Multiplier applied to the dog's recalculated Max HP.
 - **`BaseAbilities`**: Level-1 base abilities (`-1` falls back to the vanilla dog blueprint's value; any value `>= 1` sets that exact base ability).
-- **`BaseSkills`**: Level-1 base skills (`-1` uses `round(enemyDogSkill * BaseSkillMultiplier)`; any value `>= 0` sets that exact base skill).
+- **`BaseSkills`**: Level-1 base skills (`-1` falls back to the vanilla dog blueprint's value; any value `>= 0` sets that exact base skill).
 - **`HealOnZoneTransition`** *(default `false`)*: If `true`, restores the dog to full HP whenever transitioning to a new zone (only while alive; downed dogs still require a doctor).
 - **`ShowCombatLogMessages`** *(default `true`)*: Posts status notifications (recruitment, stance/follow changes, downed warning, doctor revival) to Underrail's combat log.
 - **`DoctorHealDialogLine`** *(default `"My dog is hurt! Can you heal him?"`)*: Dialogue choice text injected into doctor conversations when the dog is injured or downed.

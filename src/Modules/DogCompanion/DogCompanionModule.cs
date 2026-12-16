@@ -10,7 +10,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.4.1"; } }
+        public string Version { get { return "1.5.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -1677,7 +1677,6 @@ namespace DogCompanion
             return new CompanionStatsSpec
             {
                 BaseLevel = _config.BaseLevel,
-                BaseSkillMultiplier = _config.BaseSkillMultiplier,
                 SkillPointsPerLevel = _config.SkillPointsPerLevel,
                 AbilityPointEveryNLevels = _config.AbilityPointEveryNLevels,
                 HealthMultiplier = _config.HealthMultiplier,
