@@ -29,13 +29,13 @@ namespace DogCompanion
 
         private void ApplyDefaults()
         {
-            Strength = -1;
-            Dexterity = -1;
-            Agility = -1;
-            Constitution = -1;
-            Perception = -1;
-            Will = -1;
-            Intelligence = -1;
+            Strength = 7;
+            Dexterity = 8;
+            Agility = 10;
+            Constitution = 6;
+            Perception = 3;
+            Will = 3;
+            Intelligence = 3;
         }
 
         public Dictionary<string, int> ToOverrideDictionary()
@@ -74,10 +74,10 @@ namespace DogCompanion
 
         private void ApplyDefaults()
         {
-            Melee = -1;
-            Dodge = -1;
-            Evasion = -1;
-            Stealth = -1;
+            Melee = 21;
+            Dodge = 50;
+            Evasion = 50;
+            Stealth = 25;
         }
 
         public Dictionary<string, int> ToOverrideDictionary()
@@ -185,6 +185,13 @@ namespace DogCompanion
         [DataMember(Order = 15)]
         public string DoctorHealDialogLine { get; set; }
 
+        /// <summary>
+        /// When true, the dog automatically enters and exits native Stealth Mode when the player toggles stealth
+        /// (using the dog's own Stealth skill, without inheriting the player's Stealth skill).
+        /// </summary>
+        [DataMember(Order = 16)]
+        public bool MatchPlayerStealth { get; set; }
+
         public DogCompanionConfig()
         {
             ApplyDefaults();
@@ -219,6 +226,7 @@ namespace DogCompanion
             HealOnZoneTransition = false;
             ShowCombatLogMessages = true;
             DoctorHealDialogLine = "My dog is hurt! Can you heal him?";
+            MatchPlayerStealth = true;
         }
 
         public void EnsureNestedDefaults()

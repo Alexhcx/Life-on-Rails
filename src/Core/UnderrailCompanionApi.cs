@@ -61,6 +61,7 @@ namespace UnderrailModFramework
         public MethodInfo ZoneExitMethod { get; private set; }             // d6f::arr(bool)
         public MethodInfo LoadGameMethod { get; private set; }             // d6f::ari(string, bool)
         public MethodInfo AiCreateBehaviorMethod { get; private set; }     // bm6::h()
+        public MethodInfo AiUpdateTickMethod { get; private set; }         // bm6::a(TimeSpan, TimeSpan)
         public MethodInfo DogSitOrBarkCondMethod { get; private set; }     // eqf::e(TimeSpan, double)
         public MethodInfo DogStandOrScratchCondMethod { get; private set; }// eqf::b(TimeSpan, double)
         public MethodInfo FollowTargetStartActionMethod { get; private set; } // aqs::ru(TimeSpan, double)
@@ -194,6 +195,26 @@ namespace UnderrailModFramework
         private MethodInfo _em1SetMaxRepathsMethod;    // em1::c(int) -> em1::g
         private Type _em1Type;
 
+        // Stealth sync API (efk::ai -> cbg::g, efk::ap, efk::bi -> cyr, efk::bd -> c40, e5b, dgk, eru, ecf, bl6, cp)
+        public bool HasStealthApi { get; private set; }
+        private MethodInfo _efkGetStatusFlagsMethod;   // efk::ai() -> cbg
+        private FieldInfo _cbgIsStealthedField;        // cbg::g (bool)
+        private MethodInfo _efkIsInCombatMethod;       // efk::ap() -> bool
+        private MethodInfo _efkGetAbilitiesMethod;     // efk::bi() -> cyr
+        private MethodInfo _cyrHasAbilityTypeMethod;   // cyr::a(Type) -> bool
+        private MethodInfo _cyrAddAbilityMethod;       // cyr::b(c3n) -> bool
+        private MethodInfo _efkGetCooldownsMethod;     // efk::bd() -> c40
+        private MethodInfo _c40RemoveCooldownMethod;   // c40::a(string) -> bool
+        private Type _e5bType;                         // Stealth toggle ability (e5b)
+        private FieldInfo _e5bCooldownKeyField;        // e5b::d (static string)
+        private MethodInfo _dgkGetStealthAbilityMethod;// dgk::Get<e5b>()
+        private ConstructorInfo _entityAspectRefAmcCtor;// EntityAspectReference<amc, amc>::.ctor(amc)
+        private ConstructorInfo _eruCtor;              // eru::.ctor(EntityAspectReference<amc, amc>)
+        private MethodInfo _ecfCreateInvocationMethod; // ecf::a(c3n, TypedObjectReference<efk>, object) -> av
+        private Type _bl6Type;                         // bl6 (toggle ability invocation)
+        private MethodInfo _avCanExecuteMethod;        // av::yw() -> bool
+        private MethodInfo _cpExecuteAbilityMethod;    // cp::a(bl6, c5x, bool) -> aty
+
         // Dialog aspect & DialogModel
         private ConstructorInfo _bn5Ctor;              // bn5::.ctor(c5x)
         private MethodInfo _bn5SetDialogNameMethod;    // bn5::b(string)
@@ -288,6 +309,7 @@ namespace UnderrailModFramework
                 ZoneExitMethod = d6fType.GetMethod("arr", Any, null, new[] { typeof(bool) }, null);
                 LoadGameMethod = d6fType.GetMethod("ari", Any, null, new[] { typeof(string), typeof(bool) }, null);
                 AiCreateBehaviorMethod = _bm6Type.GetMethod("h", Any, null, Type.EmptyTypes, null);
+                AiUpdateTickMethod = _bm6Type.GetMethod("a", Any, null, new[] { typeof(TimeSpan), typeof(TimeSpan) }, null);
                 Type eqfType = _gameAsm.GetType("eqf", false);
                 if (eqfType != null)
                 {
@@ -474,6 +496,9 @@ namespace UnderrailModFramework
                         amcType, _characterStateEnumType, typeof(int), typeof(int), typeof(int?), typeof(int)
                     }, null);
                 }
+
+                // Stealth sync API
+                ResolveStealthSymbols(efkType, amcType, Any);
 
                 // Dialog aspect & DialogModel
                 _bn5Ctor = _bn5Type.GetConstructor(Any, null, new[] { _c5xType }, null);
@@ -717,6 +742,197 @@ namespace UnderrailModFramework
             if (behaviorNode == null || _c96GetAiMethod == null) return null;
             object bm6 = _c96GetAiMethod.Invoke(behaviorNode, null);
             return GetEntityFromAi(bm6);
+        }
+
+        // --- Stealth Sync Helpers ---
+
+        private void ResolveStealthSymbols(Type efkType, Type amcType, BindingFlags any)
+        {
+            try
+            {
+                _efkGetStatusFlagsMethod = efkType.GetMethod("ai", any, null, Type.EmptyTypes, null);
+                _efkIsInCombatMethod = efkType.GetMethod("ap", any, null, Type.EmptyTypes, null);
+                _efkGetAbilitiesMethod = efkType.GetMethod("bi", any, null, Type.EmptyTypes, null);
+                _efkGetCooldownsMethod = efkType.GetMethod("bd", any, null, Type.EmptyTypes, null);
+
+                Type cbgType = _gameAsm.GetType("cbg", false);
+                Type cyrType = _gameAsm.GetType("cyr", false);
+                Type c40Type = _gameAsm.GetType("c40", false);
+                Type c3nType = _gameAsm.GetType("c3n", false);
+                Type dgkType = _gameAsm.GetType("dgk", false);
+                Type eruType = _gameAsm.GetType("eru", false);
+                Type ecfType = _gameAsm.GetType("ecf", false);
+                Type avType = _gameAsm.GetType("av", false);
+                Type cpType = _gameAsm.GetType("cp", false);
+                _e5bType = _gameAsm.GetType("e5b", false);
+                _bl6Type = _gameAsm.GetType("bl6", false);
+
+                if (cbgType != null) _cbgIsStealthedField = cbgType.GetField("g", any);
+                if (cyrType != null && c3nType != null)
+                {
+                    _cyrHasAbilityTypeMethod = cyrType.GetMethod("a", any, null, new[] { typeof(Type) }, null);
+                    _cyrAddAbilityMethod = cyrType.GetMethod("b", any, null, new[] { c3nType }, null);
+                }
+                if (c40Type != null) _c40RemoveCooldownMethod = c40Type.GetMethod("a", any, null, new[] { typeof(string) }, null);
+                if (_e5bType != null) _e5bCooldownKeyField = _e5bType.GetField("d", any);
+
+                if (dgkType != null && _e5bType != null)
+                {
+                    foreach (MethodInfo mi in dgkType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+                    {
+                        if (mi.Name == "Get" && mi.IsGenericMethodDefinition && mi.GetParameters().Length == 0)
+                        {
+                            _dgkGetStealthAbilityMethod = mi.MakeGenericMethod(_e5bType);
+                            break;
+                        }
+                    }
+                }
+
+                if (eruType != null)
+                {
+                    foreach (ConstructorInfo ci in eruType.GetConstructors(any))
+                    {
+                        ParameterInfo[] ps = ci.GetParameters();
+                        if (ps.Length == 1 && ps[0].ParameterType.IsGenericType)
+                        {
+                            _eruCtor = ci;
+                            _entityAspectRefAmcCtor = ps[0].ParameterType.GetConstructor(any, null, new[] { amcType }, null);
+                            break;
+                        }
+                    }
+                }
+
+                if (ecfType != null && c3nType != null)
+                {
+                    foreach (MethodInfo mi in ecfType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+                    {
+                        if (mi.Name == "a")
+                        {
+                            ParameterInfo[] ps = mi.GetParameters();
+                            if (ps.Length == 3 && ps[0].ParameterType == c3nType && ps[2].ParameterType == typeof(object))
+                            {
+                                _ecfCreateInvocationMethod = mi;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (avType != null) _avCanExecuteMethod = avType.GetMethod("yw", any, null, Type.EmptyTypes, null);
+                if (cpType != null && _bl6Type != null)
+                {
+                    _cpExecuteAbilityMethod = cpType.GetMethod("a", any, null, new[] { _bl6Type, _c5xType, typeof(bool) }, null);
+                }
+
+                HasStealthApi =
+                    AiUpdateTickMethod != null &&
+                    _efkGetStatusFlagsMethod != null &&
+                    _cbgIsStealthedField != null &&
+                    _efkIsInCombatMethod != null &&
+                    _efkGetAbilitiesMethod != null &&
+                    _cyrHasAbilityTypeMethod != null &&
+                    _cyrAddAbilityMethod != null &&
+                    _e5bType != null &&
+                    _dgkGetStealthAbilityMethod != null &&
+                    _entityAspectRefAmcCtor != null &&
+                    _eruCtor != null &&
+                    _ecfCreateInvocationMethod != null &&
+                    _bl6Type != null &&
+                    _avCanExecuteMethod != null &&
+                    _cpExecuteAbilityMethod != null;
+
+                if (HasStealthApi)
+                {
+                    _logger.Info("Companion stealth sync API resolved successfully.");
+                }
+                else
+                {
+                    _logger.Warn("Companion stealth sync API could not resolve all symbols; stealth matching will be inactive.");
+                }
+            }
+            catch (Exception ex)
+            {
+                HasStealthApi = false;
+                _logger.Warn("Failed to resolve companion stealth sync API: " + ex.Message);
+            }
+        }
+
+        public bool IsPlayerInStealth()
+        {
+            if (!HasStealthApi) return false;
+            object world = GetWorldState();
+            if (world == null) return false;
+            object playerChar = _worldGetPlayerCharMethod.Invoke(world, null);
+            return IsCharacterInStealth(playerChar);
+        }
+
+        public bool IsCharacterInStealth(object efk)
+        {
+            if (!HasStealthApi || efk == null) return false;
+            object statusFlags = _efkGetStatusFlagsMethod.Invoke(efk, null);
+            return statusFlags != null && (bool)_cbgIsStealthedField.GetValue(statusFlags);
+        }
+
+        public bool IsCharacterInCombat(object efk)
+        {
+            if (!HasStealthApi || efk == null) return false;
+            return (bool)_efkIsInCombatMethod.Invoke(efk, null);
+        }
+
+        public bool EnsureStealthAbility(object efk)
+        {
+            if (!HasStealthApi || efk == null) return false;
+            object abilities = _efkGetAbilitiesMethod.Invoke(efk, null);
+            if (abilities == null) return false;
+
+            if ((bool)_cyrHasAbilityTypeMethod.Invoke(abilities, new object[] { _e5bType }))
+            {
+                return true;
+            }
+
+            object stealthAbility = _dgkGetStealthAbilityMethod.Invoke(null, null);
+            if (stealthAbility == null) return false;
+            _cyrAddAbilityMethod.Invoke(abilities, new object[] { stealthAbility });
+            return true;
+        }
+
+        /// <summary>
+        /// Enters or exits Underrail's native Stealth Mode (e5b / dmy) on a companion character,
+        /// producing the exact native stealth mechanics and pulsing dark translucent sprite effect (dvj).
+        /// </summary>
+        public bool TrySetCharacterStealth(object entity, object amc, object efk, bool enterStealth)
+        {
+            if (!HasStealthApi || entity == null || amc == null || efk == null) return false;
+
+            bool current = IsCharacterInStealth(efk);
+            if (current == enterStealth) return true;
+
+            if (!EnsureStealthAbility(efk)) return false;
+
+            // Clear stealth cooldown when entering stealth so the companion keeps up with player toggles (matches ah9::y).
+            if (enterStealth && _efkGetCooldownsMethod != null && _c40RemoveCooldownMethod != null && _e5bCooldownKeyField != null)
+            {
+                object cooldowns = _efkGetCooldownsMethod.Invoke(efk, null);
+                string cdKey = _e5bCooldownKeyField.GetValue(null) as string;
+                if (cooldowns != null && !string.IsNullOrEmpty(cdKey))
+                {
+                    _c40RemoveCooldownMethod.Invoke(cooldowns, new object[] { cdKey });
+                }
+            }
+
+            object stealthAbility = _dgkGetStealthAbilityMethod.Invoke(null, null);
+            if (stealthAbility == null) return false;
+
+            object aspectRef = _entityAspectRefAmcCtor.Invoke(new object[] { amc });
+            object invokerRef = _eruCtor.Invoke(new object[] { aspectRef });
+            object invocation = _ecfCreateInvocationMethod.Invoke(null, new object[] { stealthAbility, invokerRef, null });
+            if (invocation == null || !_bl6Type.IsInstanceOfType(invocation)) return false;
+
+            bool canExec = (bool)_avCanExecuteMethod.Invoke(invocation, null);
+            if (!canExec) return false;
+
+            object action = _cpExecuteAbilityMethod.Invoke(null, new object[] { invocation, entity, false });
+            return action != null;
         }
 
         /// <summary>
