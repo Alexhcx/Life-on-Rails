@@ -11,7 +11,7 @@ namespace RandomEnemyTargeting
     {
         public string Id { get { return "RandomEnemyTargeting"; } }
         public string Name { get { return "Random Enemy Targeting"; } }
-        public string Version { get { return "1.0.1"; } }
+        public string Version { get { return "1.0.2"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -130,7 +130,7 @@ namespace RandomEnemyTargeting
         }
 
         /// <summary>
-        /// Prefix on bm6::s() (called once at the start of an NPC's turn before sensors and tactics run).
+        /// Prefix on bm6::u() (called from crp::f() at the start of EVERY NPC combat turn before sensors and tactics run).
         /// Queues eligible enemies for a single target re-evaluation on their first check this turn,
         /// overriding real-time first-sight lock on Turn 1 and optionally re-rolling on Turns 2+.
         /// </summary>
@@ -216,6 +216,14 @@ namespace RandomEnemyTargeting
                 {
                     __result = true;
                 }
+                else if (pool.Count == 1)
+                {
+                    Guid currentTargetGuid = ai.GetCurrentPrimaryTargetGuid(eval.AiProps);
+                    if (currentTargetGuid != Guid.Empty && pool[0].TargetGuid != currentTargetGuid)
+                    {
+                        __result = true;
+                    }
+                }
             }
             catch (Exception ex)
             {
@@ -282,14 +290,24 @@ namespace RandomEnemyTargeting
                             pool[i].Distance,
                             pool[i].IsVisible ? ", LoS" : "");
                     }
-                    _context.Logger.Info(string.Format(
+                    string logMsg = string.Format(
                         CultureInfo.InvariantCulture,
                         "{0} randomly targeted '{1}' (d={2:0.0}) from {3} candidate(s): [{4}]",
                         eval.AttackerName,
                         chosen.TargetName,
                         chosen.Distance,
                         pool.Count,
-                        sb.ToString()));
+                        sb.ToString());
+                    _context.Logger.Info(logMsg);
+                    _context.GameApi.PostCombatLog(
+                        string.Format(
+                            CultureInfo.InvariantCulture,
+                            "[RandomTarget] {0} -> {1} (d={2:0.0}) [{3}]",
+                            eval.AttackerName,
+                            chosen.TargetName,
+                            chosen.Distance,
+                            sb.ToString()),
+                        190, 210, 255);
                 }
 
                 return false;
