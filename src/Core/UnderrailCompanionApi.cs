@@ -21,6 +21,7 @@ namespace UnderrailModFramework
         public MethodInfo AiCreateBehaviorMethod { get; private set; }     // bm6::h()
         public MethodInfo DogSitOrBarkCondMethod { get; private set; }     // eqf::e(TimeSpan, double)
         public MethodInfo DogStandOrScratchCondMethod { get; private set; }// eqf::b(TimeSpan, double)
+        public MethodInfo FollowTargetStartActionMethod { get; private set; } // aqs::ru(TimeSpan, double)
         public MethodInfo StartDialogByNameMethod { get; private set; }    // dka::amu(...)
         public MethodInfo StartDialogByModelMethod { get; private set; }   // dka::amv(...)
         public MethodInfo DialogExecuteActionsMethod { get; private set; } // dzc::b(bq8, bq8)
@@ -143,6 +144,8 @@ namespace UnderrailModFramework
         private ConstructorInfo _e4tCtor;              // e4t::.ctor(amc, CharacterState, int, int, int?, int)
         private MethodInfo _nyEnqueueMethod;           // ny::a(cst, atp, bool, bool)
         private Type _atpEnumType;
+        private MethodInfo _em1SetMaxRepathsMethod;    // em1::c(int) -> em1::g
+        private Type _em1Type;
 
         // Dialog aspect & DialogModel
         private ConstructorInfo _bn5Ctor;              // bn5::.ctor(c5x)
@@ -242,6 +245,12 @@ namespace UnderrailModFramework
                 {
                     DogSitOrBarkCondMethod = eqfType.GetMethod("e", Any, null, new[] { typeof(TimeSpan), typeof(double) }, null);
                     DogStandOrScratchCondMethod = eqfType.GetMethod("b", Any, null, new[] { typeof(TimeSpan), typeof(double) }, null);
+                }
+                FollowTargetStartActionMethod = _aqsType.GetMethod("ru", Any, null, new[] { typeof(TimeSpan), typeof(double) }, null);
+                _em1Type = _gameAsm.GetType("em1", false);
+                if (_em1Type != null)
+                {
+                    _em1SetMaxRepathsMethod = _em1Type.GetMethod("c", Any, null, new[] { typeof(int) }, null);
                 }
                 foreach (MethodInfo mi in dkaType.GetMethods(Any))
                 {
@@ -640,6 +649,15 @@ namespace UnderrailModFramework
         public object GetEntityFromAi(object bm6)
         {
             return bm6 != null ? _bm6GetEntityMethod.Invoke(bm6, null) : null;
+        }
+
+        public void SetMoveActionMaxRepaths(object moveAction, int maxRepaths)
+        {
+            if (moveAction == null || _em1Type == null || _em1SetMaxRepathsMethod == null) return;
+            if (_em1Type.IsInstanceOfType(moveAction))
+            {
+                _em1SetMaxRepathsMethod.Invoke(moveAction, new object[] { maxRepaths });
+            }
         }
 
         public object GetEntityFromBehavior(object behaviorNode)

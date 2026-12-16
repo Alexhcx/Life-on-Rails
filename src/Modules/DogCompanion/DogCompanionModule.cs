@@ -9,7 +9,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.0.3"; } }
+        public string Version { get { return "1.0.4"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -51,7 +51,8 @@ namespace DogCompanion
 
         // eqf (RathoundBehavior) priorities: Standing/Sitting = 0.60, NoiseBackup = 0.65, CombatNearEnemies = 1.00, InitDialog = 3.00
         private const float FollowTargetPriority = 0.85f;
-        private const float FollowTargetMargin = 0.5f;
+        // Margin = 1.2f with FollowDistance = 2.5f -> starts at 3.7 tiles and walks continuously to 1.3 tiles (multi-tile stride)
+        private const float FollowTargetMargin = 1.2f;
 
         private static ModContext _context;
         private static DogCompanionConfig _config;
@@ -100,6 +101,13 @@ namespace DogCompanion
                 context.Harmony.Patch(
                     comp.DogStandOrScratchCondMethod,
                     prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnDogStandOrScratchCondPrefix"));
+            }
+
+            if (comp.FollowTargetStartActionMethod != null)
+            {
+                context.Harmony.Patch(
+                    comp.FollowTargetStartActionMethod,
+                    postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnFollowTargetStartActionPostfix"));
             }
 
             context.Harmony.Patch(
@@ -561,6 +569,26 @@ namespace DogCompanion
                 _context.Logger.Error("Error in OnDogStandOrScratchCondPrefix.", ex);
             }
             return true;
+        }
+
+        private static void OnFollowTargetStartActionPostfix(object __instance, object __result)
+        {
+            if (_context == null || __instance == null || __result == null) return;
+            try
+            {
+                UnderrailCompanionApi comp = _context.GameApi.Companion;
+                object entity = comp.GetEntityFromBehavior(__instance);
+                if (entity != null && comp.GetEntityGuid(entity) == DogEntityGuid)
+                {
+                    // Vanilla aqs::ru sets em1::g = 1, which aborts the walk action on the very first repath
+                    // and causes choppy stop-start walking. Setting em1::g = 0 allows continuous out-of-combat repathing.
+                    comp.SetMoveActionMaxRepaths(__result, 0);
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnFollowTargetStartActionPostfix.", ex);
+            }
         }
 
         // --- Companion Death Hook (Non-Permanent, Doctor Revival) ---
