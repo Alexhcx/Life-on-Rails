@@ -25,8 +25,18 @@ New-Item -ItemType Directory -Force -Path $distDir, $modsDir, $libOutDir, $modul
 
 $optFlags = if ($DebugBuild) { @("/debug+", "/optimize-", "/define:DEBUG") } else { @("/debug-", "/optimize+") }
 
-Write-Host "[1/4] Copying 0Harmony.dll..."
+Write-Host "[1/4] Copying 0Harmony.dll and license files..."
 Copy-Item $harmonyDll -Destination (Join-Path $libOutDir "0Harmony.dll") -Force
+$harmonyLic = Join-Path $root "libs\0Harmony.LICENSE.txt"
+if (Test-Path $harmonyLic) {
+    Copy-Item $harmonyLic -Destination (Join-Path $libOutDir "0Harmony.LICENSE.txt") -Force
+}
+foreach ($licFile in @("LICENSE", "THIRD_PARTY_LICENSES.md")) {
+    $srcLic = Join-Path $root $licFile
+    if (Test-Path $srcLic) {
+        Copy-Item $srcLic -Destination (Join-Path $distDir $licFile) -Force
+    }
+}
 
 Write-Host "[2/4] Compiling UnderrailModFramework.dll..."
 $coreFiles = @(Get-ChildItem (Join-Path $root "src\Core") -Filter "*.cs" | ForEach-Object { $_.FullName })
