@@ -9,7 +9,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.1.0"; } }
+        public string Version { get { return "1.1.1"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -428,12 +428,14 @@ namespace DogCompanion
                 if (recruited)
                 {
                     comp.SetCharacterFaction(efk, api.PlayerFactionId, 0);
+                    comp.SetCharacterPersonalRelation(efk, api.PlayerFactionId, 3);
                     comp.SetCharacterFlag(efk, UnderrailGameApi.VanillaIgnorePlayerFriendlyFireFlag, true);
                     comp.SetCharacterPassive(efk, passive);
                 }
                 else
                 {
                     comp.SetCharacterFaction(efk, SgsDogsFactionId, 0);
+                    comp.SetCharacterPersonalRelation(efk, api.PlayerFactionId, 3);
                     comp.SetCharacterFlag(efk, UnderrailGameApi.VanillaIgnorePlayerFriendlyFireFlag, true);
                     comp.SetCharacterPassive(efk, true);
                 }
@@ -849,6 +851,7 @@ namespace DogCompanion
                 {
                     comp.SetCharacterName(efk, _config.DogName);
                     comp.SetCharacterFaction(efk, api.PlayerFactionId, 0);
+                    comp.SetCharacterPersonalRelation(efk, api.PlayerFactionId, 3);
                     comp.SetCharacterFlag(efk, UnderrailGameApi.VanillaIgnorePlayerFriendlyFireFlag, true);
                     comp.SetCharacterPassive(efk, false);
                     if (_blueprintBaseline != null)
