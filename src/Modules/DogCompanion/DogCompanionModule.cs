@@ -10,7 +10,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.4.0"; } }
+        public string Version { get { return "1.4.1"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -201,6 +201,13 @@ namespace DogCompanion
             context.Harmony.Patch(
                 api.CharacterDieMethod,
                 postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnCharacterDiePostfix"));
+
+            if (comp.PlayerDeathEventHandlerMethod != null)
+            {
+                context.Harmony.Patch(
+                    comp.PlayerDeathEventHandlerMethod,
+                    prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnPlayerDeathEventHandlerPrefix"));
+            }
 
             context.Harmony.Patch(
                 comp.StartDialogByNameMethod,
@@ -1207,6 +1214,25 @@ namespace DogCompanion
         }
 
         // --- Companion Death Hook (Non-Permanent, Doctor Revival) ---
+
+        private static bool OnPlayerDeathEventHandlerPrefix(object __0)
+        {
+            if (_context == null || __0 == null) return true;
+            try
+            {
+                UnderrailCompanionApi comp = _context.GameApi.Companion;
+                if (comp != null && comp.IsNonPlayerDeathInPlayerFaction(__0))
+                {
+                    _context.Logger.Info("Suppressed false player-death Game Over trigger for companion in 'player' faction.");
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnPlayerDeathEventHandlerPrefix.", ex);
+            }
+            return true;
+        }
 
         private static void OnCharacterDiePostfix(object __instance)
         {
