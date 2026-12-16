@@ -75,8 +75,8 @@ namespace DogCompanion
         private void ApplyDefaults()
         {
             Melee = 15;
-            Dodge = 25;
-            Evasion = 25;
+            Dodge = 20;
+            Evasion = 20;
             Stealth = 15;
         }
 
