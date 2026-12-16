@@ -1,0 +1,838 @@
+using System;
+using System.Collections.Generic;
+using HarmonyLib;
+using UnderrailModFramework;
+
+namespace DogCompanion
+{
+    public sealed class DogCompanionModule : IUnderrailModule
+    {
+        public string Id { get { return "DogCompanion"; } }
+        public string Name { get { return "Dog Companion"; } }
+        public string Version { get { return "1.0.0"; } }
+        public string Author { get { return "CustomMod"; } }
+        public string Description
+        {
+            get { return "Adds a recruitable dog companion outside the player's quarters in SGS Level 5 using Underrail's Heavy Duty companion AI, with level scaling, native command dialogue, and revival at any doctor."; }
+        }
+
+        // Fixed deterministic GUID so the dog entity is uniquely identifiable across zones and saves
+        private static readonly Guid DogEntityGuid = new Guid("7c2f4e1a-9b3d-4c8e-a1f2-6d5e8b0c3a41");
+
+        private const string StartingZoneName = "StationAlpha-Level5";
+        private static readonly string[] StartingWaypoints =
+        {
+            "global:ezra:outside",
+            "ezra_unlock",
+            "player_openDoor",
+            "start"
+        };
+
+        // Save-persistent keys stored in Underrail's global PropertyCollection (cyt::r())
+        private const string KeyRecruited = "mod_dog_recruited";
+        private const string KeyFollowing = "mod_dog_following";
+        private const string KeyPassive = "mod_dog_passive";
+        private const string KeyDowned = "mod_dog_downed";
+        private const string KeyWaitZone = "mod_dog_wait_zone";
+        private const string KeyWaitArea = "mod_dog_wait_area";
+        private const string KeyWaitX = "mod_dog_wait_x";
+        private const string KeyWaitY = "mod_dog_wait_y";
+        private const string KeyWaitZ = "mod_dog_wait_z";
+        private const string KeyHpRatio = "mod_dog_hp_ratio";
+
+        // Faction IDs
+        private const string SgsDogsFactionId = "southGateStation_dogs";
+
+        // AI property keys (from Underrail's ddq and eqf)
+        private const string AiPropFollowTarget = "FollowTargetRegCategory";
+        private const string AiPropFollowDistance = "FollowDistance";
+        private const string AiPropDogForceStand = "DogForceStand";
+
+        private static ModContext _context;
+        private static DogCompanionConfig _config;
+
+        public void Initialize(ModContext context)
+        {
+            _context = context;
+            _config = context.LoadConfig(DogCompanionConfig.CreateDefault);
+
+            if (_config.FollowDistance < 1.0f) _config.FollowDistance = 1.0f;
+
+            UnderrailGameApi api = context.GameApi;
+            if (api == null || !api.IsInitialized || api.Companion == null || !api.Companion.IsInitialized)
+            {
+                context.Logger.Error("UnderrailCompanionApi is not ready; DogCompanion patches were not applied.");
+                return;
+            }
+
+            UnderrailCompanionApi comp = api.Companion;
+
+            context.Harmony.Patch(
+                comp.ZoneEnterMethod,
+                postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnZoneEnterPostfix"));
+
+            context.Harmony.Patch(
+                comp.ZoneExitMethod,
+                prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnZoneExitPrefix"));
+
+            context.Harmony.Patch(
+                comp.AiCreateBehaviorMethod,
+                postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnAiCreateBehaviorPostfix"));
+
+            context.Harmony.Patch(
+                api.CharacterDieMethod,
+                postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnCharacterDiePostfix"));
+
+            context.Harmony.Patch(
+                comp.StartDialogByNameMethod,
+                prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnStartDialogByNamePrefix"));
+
+            context.Harmony.Patch(
+                comp.StartDialogByModelMethod,
+                prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnStartDialogByModelPrefix"));
+
+            context.Harmony.Patch(
+                comp.DialogExecuteActionsMethod,
+                postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnDialogActionPostfix"));
+
+            context.Logger.Info(string.Format(
+                "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}",
+                _config.DogName, _config.BlueprintPath, _config.FollowDistance, _config.ScaleWithPlayerLevel));
+        }
+
+        public void Unload()
+        {
+            if (_context != null && _context.Harmony != null)
+            {
+                _context.Harmony.UnpatchAll(_context.Harmony.Id);
+            }
+        }
+
+        // --- Zone Lifecycle Hooks ---
+
+        private static void OnZoneExitPrefix()
+        {
+            if (_context == null || _config == null) return;
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+
+                object zone = comp.GetCurrentZone();
+                if (zone == null) return;
+
+                List<object> dogs = comp.FindEntitiesByGuid(zone, DogEntityGuid);
+                if (dogs.Count == 0) return;
+
+                bool recruited = comp.GetGlobalBool(KeyRecruited, false);
+                bool following = comp.GetGlobalBool(KeyFollowing, false);
+                bool downed = comp.GetGlobalBool(KeyDowned, false);
+
+                for (int i = 0; i < dogs.Count; i++)
+                {
+                    object dog = dogs[i];
+                    if (i == 0 && !downed)
+                    {
+                        object amc = comp.GetAmcAspect(dog);
+                        object efk = api.GetCharacterFromAspect(amc);
+                        if (efk != null && !api.IsCharacterDead(efk))
+                        {
+                            float curHp, maxHp;
+                            comp.GetHealth(efk, out curHp, out maxHp);
+                            if (maxHp > 0f)
+                            {
+                                comp.SetGlobalFloat(KeyHpRatio, curHp / maxHp);
+                            }
+
+                            if (recruited && !following)
+                            {
+                                SaveWaitPosition(comp, dog);
+                            }
+                        }
+                    }
+
+                    // Always despawn cleanly before Underrail serializes the leaving zone to prevent duplicates
+                    comp.DespawnEntity(dog);
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnZoneExitPrefix.", ex);
+            }
+        }
+
+        private static void OnZoneEnterPostfix()
+        {
+            if (_context == null || _config == null) return;
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+
+                object zone = comp.GetCurrentZone();
+                string zoneName = comp.GetCurrentZoneName();
+                if (zone == null || string.IsNullOrEmpty(zoneName)) return;
+
+                // Remove any stale dog instances (e.g., from mid-zone quicksave reload) before placing cleanly
+                List<object> existing = comp.FindEntitiesByGuid(zone, DogEntityGuid);
+                float savedHpFromExisting = -1f;
+                for (int i = 0; i < existing.Count; i++)
+                {
+                    if (i == 0)
+                    {
+                        object amc = comp.GetAmcAspect(existing[i]);
+                        object efk = api.GetCharacterFromAspect(amc);
+                        if (efk != null && !api.IsCharacterDead(efk))
+                        {
+                            float curHp, maxHp;
+                            comp.GetHealth(efk, out curHp, out maxHp);
+                            if (maxHp > 0f) savedHpFromExisting = curHp / maxHp;
+                        }
+                    }
+                    comp.DespawnEntity(existing[i]);
+                }
+
+                bool recruited = comp.GetGlobalBool(KeyRecruited, false);
+                bool following = comp.GetGlobalBool(KeyFollowing, false);
+                bool downed = comp.GetGlobalBool(KeyDowned, false);
+
+                if (downed)
+                {
+                    _context.Logger.Info("Dog is downed; waiting for player to revive him at a doctor.");
+                    return;
+                }
+
+                float hpRatio = _config.HealOnZoneTransition
+                    ? 1.0f
+                    : (savedHpFromExisting > 0f ? savedHpFromExisting : comp.GetGlobalFloat(KeyHpRatio, 1.0f));
+                if (hpRatio <= 0f || hpRatio > 1f) hpRatio = 1.0f;
+
+                if (!recruited)
+                {
+                    if (string.Equals(zoneName, StartingZoneName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        object wpArea, wpPos;
+                        if (FindStartingRoomSpot(comp, zone, out wpArea, out wpPos))
+                        {
+                            SpawnAndConfigureDog(api, comp, wpArea, wpPos, false, false, false, 1.0f);
+                            _context.Logger.Info("Spawned unrecruited stray dog outside player's quarters in " + zoneName + ".");
+                        }
+                    }
+                    return;
+                }
+
+                bool passive = comp.GetGlobalBool(KeyPassive, false);
+
+                if (following)
+                {
+                    object player = comp.GetPlayerEntity();
+                    object playerArea = comp.GetEntityArea(player);
+                    object playerPos = comp.GetEntityPosition(player);
+                    if (playerArea != null && playerPos != null)
+                    {
+                        SpawnAndConfigureDog(api, comp, playerArea, playerPos, true, true, passive, hpRatio);
+                        _context.Logger.Info("Spawned following companion '" + _config.DogName + "' next to player in " + zoneName + ".");
+                    }
+                }
+                else
+                {
+                    string waitZone = comp.GetGlobalString(KeyWaitZone, StartingZoneName);
+                    if (string.Equals(zoneName, waitZone, StringComparison.OrdinalIgnoreCase))
+                    {
+                        object targetArea = comp.FindAreaByName(zone, comp.GetGlobalString(KeyWaitArea, null));
+                        object targetPos = null;
+                        if (targetArea != null)
+                        {
+                            float wx = comp.GetGlobalFloat(KeyWaitX, -1f);
+                            float wy = comp.GetGlobalFloat(KeyWaitY, -1f);
+                            float wz = comp.GetGlobalFloat(KeyWaitZ, 0f);
+                            if (wx >= 0f && wy >= 0f)
+                            {
+                                targetPos = comp.CreateVector3(wx, wy, wz);
+                            }
+                        }
+
+                        if (targetArea == null || targetPos == null)
+                        {
+                            if (!FindStartingRoomSpot(comp, zone, out targetArea, out targetPos))
+                            {
+                                object player = comp.GetPlayerEntity();
+                                targetArea = comp.GetEntityArea(player);
+                                targetPos = comp.GetEntityPosition(player);
+                            }
+                        }
+
+                        if (targetArea != null && targetPos != null)
+                        {
+                            SpawnAndConfigureDog(api, comp, targetArea, targetPos, true, false, passive, hpRatio);
+                            _context.Logger.Info("Spawned waiting companion '" + _config.DogName + "' in " + zoneName + ".");
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnZoneEnterPostfix.", ex);
+            }
+        }
+
+        private static bool FindStartingRoomSpot(UnderrailCompanionApi comp, object zone, out object area, out object pos)
+        {
+            for (int i = 0; i < StartingWaypoints.Length; i++)
+            {
+                if (comp.FindWaypoint(zone, StartingWaypoints[i], out area, out pos))
+                {
+                    return true;
+                }
+            }
+            area = null;
+            pos = null;
+            return false;
+        }
+
+        private static object SpawnAndConfigureDog(
+            UnderrailGameApi api,
+            UnderrailCompanionApi comp,
+            object area,
+            object desiredPos,
+            bool recruited,
+            bool following,
+            bool passive,
+            float hpRatio)
+        {
+            object dog = comp.InstantiateBlueprint(_config.BlueprintPath, DogEntityGuid);
+            if (dog == null)
+            {
+                _context.Logger.Error("Failed to instantiate dog blueprint '" + _config.BlueprintPath + "'.");
+                return null;
+            }
+
+            string displayName = recruited ? _config.DogName : _config.UnrecruitedName;
+            comp.SetEntityName(dog, displayName);
+
+            object amc = comp.GetAmcAspect(dog);
+            object efk = api.GetCharacterFromAspect(amc);
+            if (efk != null)
+            {
+                comp.SetCharacterName(efk, displayName);
+                if (recruited)
+                {
+                    comp.SetCharacterFaction(efk, api.PlayerFactionId, 0);
+                    comp.SetCharacterFlag(efk, UnderrailGameApi.VanillaIgnorePlayerFriendlyFireFlag, true);
+                    comp.SetCharacterPassive(efk, passive);
+                }
+                else
+                {
+                    comp.SetCharacterFaction(efk, SgsDogsFactionId, 0);
+                    comp.SetCharacterFlag(efk, UnderrailGameApi.VanillaIgnorePlayerFriendlyFireFlag, true);
+                    comp.SetCharacterPassive(efk, true);
+                }
+
+                if (_config.ScaleWithPlayerLevel)
+                {
+                    int targetLevel = comp.GetPlayerLevel();
+                    comp.ScaleCharacterToLevel(efk, targetLevel, hpRatio);
+                }
+                else
+                {
+                    comp.SetHealthRatio(efk, hpRatio);
+                }
+            }
+
+            comp.AttachDialogAspect(dog, DogCompanionDialogBuilder.DogDialogModelName, DogCompanionDialogBuilder.DogActorId);
+            comp.EnsureSpeechAspect(dog);
+
+            // Configure AI follow properties before adding to area (so bm6::mx / bm6::h reads them cleanly)
+            ApplyAiFollowProperties(comp, dog, recruited && following);
+
+            comp.PlaceEntityInArea(area, dog, desiredPos);
+
+            // Ensure FollowTarget node is present on the created AI behavior tree
+            object bm6 = comp.GetAiAspect(dog);
+            if (bm6 != null)
+            {
+                comp.InjectFollowTargetBehavior(bm6, 0.52f);
+            }
+
+            return dog;
+        }
+
+        private static void ApplyAiFollowProperties(UnderrailCompanionApi comp, object dog, bool shouldFollow)
+        {
+            object bm6 = comp.GetAiAspect(dog);
+            if (bm6 == null) return;
+            object props = comp.GetAiProperties(bm6);
+            if (props == null) return;
+
+            if (shouldFollow)
+            {
+                comp.SetProperty(props, AiPropFollowTarget, "player");
+                comp.SetProperty(props, AiPropFollowDistance, _config.FollowDistance);
+                comp.SetProperty(props, AiPropDogForceStand, true);
+            }
+            else
+            {
+                comp.RemoveProperty(props, AiPropFollowTarget);
+                comp.RemoveProperty(props, AiPropDogForceStand);
+            }
+        }
+
+        private static void SaveWaitPosition(UnderrailCompanionApi comp, object dog)
+        {
+            string zoneName = comp.GetCurrentZoneName();
+            object area = comp.GetEntityArea(dog);
+            object pos = comp.GetEntityPosition(dog);
+            if (!string.IsNullOrEmpty(zoneName))
+            {
+                comp.SetGlobalString(KeyWaitZone, zoneName);
+            }
+            if (area != null)
+            {
+                comp.SetGlobalString(KeyWaitArea, comp.GetEntityName(area));
+            }
+            if (pos != null)
+            {
+                float x, y, z;
+                comp.ReadVector3(pos, out x, out y, out z);
+                comp.SetGlobalFloat(KeyWaitX, x);
+                comp.SetGlobalFloat(KeyWaitY, y);
+                comp.SetGlobalFloat(KeyWaitZ, z);
+            }
+        }
+
+        // --- AI Injection Hook ---
+
+        private static void OnAiCreateBehaviorPostfix(object __instance)
+        {
+            if (_context == null || __instance == null) return;
+            try
+            {
+                UnderrailCompanionApi comp = _context.GameApi.Companion;
+                object entity = comp.GetEntityFromAi(__instance);
+                if (entity == null || comp.GetEntityGuid(entity) != DogEntityGuid) return;
+
+                if (comp.InjectFollowTargetBehavior(__instance, 0.52f))
+                {
+                    bool recruited = comp.GetGlobalBool(KeyRecruited, false);
+                    bool following = comp.GetGlobalBool(KeyFollowing, false);
+                    ApplyAiFollowProperties(comp, entity, recruited && following);
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnAiCreateBehaviorPostfix.", ex);
+            }
+        }
+
+        // --- Companion Death Hook (Non-Permanent, Doctor Revival) ---
+
+        private static void OnCharacterDiePostfix(object __instance)
+        {
+            if (_context == null || _config == null || __instance == null) return;
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+
+                object dog = FindDogInCurrentZone(comp);
+                if (dog == null) return;
+
+                object dogAmc = comp.GetAmcAspect(dog);
+                object dogChar = api.GetCharacterFromAspect(dogAmc);
+                if (!ReferenceEquals(dogChar, __instance)) return;
+
+                if (!comp.GetGlobalBool(KeyRecruited, false))
+                {
+                    return;
+                }
+
+                comp.SetGlobalBool(KeyDowned, true);
+                comp.SetGlobalFloat(KeyHpRatio, 0f);
+
+                _context.Logger.Info("Companion '" + _config.DogName + "' fell in combat and needs a doctor to revive.");
+                if (_config.ShowCombatLogMessages)
+                {
+                    api.PostCombatLog(
+                        string.Format("{0} has fallen in battle! Visit any doctor and ask to heal your dog to revive him.", _config.DogName),
+                        255, 95, 95);
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnCharacterDiePostfix.", ex);
+            }
+        }
+
+        // --- Native Dialogue Hooks (Dog Menu & Universal Doctor Revival) ---
+
+        private static bool OnStartDialogByNamePrefix(
+            object __instance,
+            string __0,
+            object __1,
+            object __2,
+            object __3,
+            bool __4,
+            bool __5,
+            bool __6,
+            object __7,
+            bool __8,
+            bool __9,
+            ref bool __result)
+        {
+            if (_context == null || _config == null) return true;
+            if (!string.Equals(__0, DogCompanionDialogBuilder.DogDialogModelName, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+
+                bool recruited = comp.GetGlobalBool(KeyRecruited, false);
+                bool following = comp.GetGlobalBool(KeyFollowing, false);
+                bool passive = comp.GetGlobalBool(KeyPassive, false);
+
+                int level = comp.GetPlayerLevel();
+                int curHp = 100;
+                int maxHp = 100;
+
+                object dog = __2 ?? FindDogInCurrentZone(comp);
+                if (dog != null)
+                {
+                    object amc = comp.GetAmcAspect(dog);
+                    object efk = api.GetCharacterFromAspect(amc);
+                    if (efk != null)
+                    {
+                        if (_config.ScaleWithPlayerLevel && comp.GetCharacterLevel(efk) < comp.GetPlayerLevel())
+                        {
+                            float cHp, mHp;
+                            comp.GetHealth(efk, out cHp, out mHp);
+                            float ratio = mHp > 0f ? (cHp / mHp) : 1f;
+                            comp.ScaleCharacterToLevel(efk, comp.GetPlayerLevel(), ratio);
+                        }
+                        level = comp.GetCharacterLevel(efk);
+                        float cf, mf;
+                        comp.GetHealth(efk, out cf, out mf);
+                        curHp = (int)Math.Round(cf);
+                        maxHp = (int)Math.Round(mf);
+                    }
+                }
+
+                object customDialog = DogCompanionDialogBuilder.BuildDogDialog(
+                    comp, _config, recruited, following, passive, level, curHp, maxHp);
+
+                object ret = comp.StartDialogByModelMethod.Invoke(__instance, new object[]
+                {
+                    customDialog, __1, __2, __3, __4, __5, __6, __7, __8, __9
+                });
+                __result = ret is bool && (bool)ret;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error opening custom dog companion dialogue.", ex);
+                return true;
+            }
+        }
+
+        private static void OnStartDialogByModelPrefix(object __0, object __2)
+        {
+            if (_context == null || _config == null || __0 == null) return;
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+
+                // Never treat our own dog dialogue as a doctor
+                if (__2 != null && comp.GetEntityGuid(__2) == DogEntityGuid)
+                {
+                    return;
+                }
+
+                bool recruited = comp.GetGlobalBool(KeyRecruited, false);
+                bool downed = comp.GetGlobalBool(KeyDowned, false);
+                bool injured = false;
+
+                if (recruited && !downed)
+                {
+                    object dog = FindDogInCurrentZone(comp);
+                    if (dog != null)
+                    {
+                        object efk = api.GetCharacterFromAspect(comp.GetAmcAspect(dog));
+                        if (efk != null)
+                        {
+                            if (api.IsCharacterDead(efk))
+                            {
+                                downed = true;
+                                comp.SetGlobalBool(KeyDowned, true);
+                            }
+                            else
+                            {
+                                float curHp, maxHp;
+                                comp.GetHealth(efk, out curHp, out maxHp);
+                                if (maxHp > 0f && curHp < maxHp - 0.5f)
+                                {
+                                    injured = true;
+                                }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        float savedRatio = comp.GetGlobalFloat(KeyHpRatio, 1.0f);
+                        if (savedRatio < 0.99f) injured = true;
+                    }
+                }
+
+                bool shouldOffer = recruited && (downed || injured);
+                if (DogCompanionDialogBuilder.TryPrepareDoctorDialog(comp, _config, __0, __2, shouldOffer, downed))
+                {
+                    _context.Logger.Info("Injected dog healing/revival dialogue option into doctor conversation.");
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnStartDialogByModelPrefix.", ex);
+            }
+        }
+
+        private static void OnDialogActionPostfix(object __instance)
+        {
+            if (_context == null || _config == null || __instance == null) return;
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+
+                string tag = comp.GetChoiceTag(__instance) as string;
+                if (string.IsNullOrEmpty(tag) || !tag.StartsWith("mod_dog_", StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                switch (tag)
+                {
+                    case DogCompanionDialogBuilder.TagRecruit:
+                        HandleRecruit(api, comp);
+                        break;
+                    case DogCompanionDialogBuilder.TagFollow:
+                        HandleSetFollowing(api, comp, true);
+                        break;
+                    case DogCompanionDialogBuilder.TagWait:
+                        HandleSetFollowing(api, comp, false);
+                        break;
+                    case DogCompanionDialogBuilder.TagPassive:
+                        HandleSetPassive(api, comp, true);
+                        break;
+                    case DogCompanionDialogBuilder.TagAggressive:
+                        HandleSetPassive(api, comp, false);
+                        break;
+                    case DogCompanionDialogBuilder.TagPet:
+                        HandlePet(api, comp);
+                        break;
+                    case DogCompanionDialogBuilder.TagDismissSgs:
+                        HandleDismissToSgs(api, comp);
+                        break;
+                    case DogCompanionDialogBuilder.TagDoctorHeal:
+                        HandleDoctorHealOrRevive(api, comp);
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnDialogActionPostfix.", ex);
+            }
+        }
+
+        // --- Command Handlers ---
+
+        private static void HandleRecruit(UnderrailGameApi api, UnderrailCompanionApi comp)
+        {
+            comp.SetGlobalBool(KeyRecruited, true);
+            comp.SetGlobalBool(KeyFollowing, true);
+            comp.SetGlobalBool(KeyPassive, false);
+            comp.SetGlobalBool(KeyDowned, false);
+            comp.SetGlobalFloat(KeyHpRatio, 1.0f);
+
+            object dog = FindDogInCurrentZone(comp);
+            if (dog != null)
+            {
+                comp.SetEntityName(dog, _config.DogName);
+                object amc = comp.GetAmcAspect(dog);
+                object efk = api.GetCharacterFromAspect(amc);
+                if (efk != null)
+                {
+                    comp.SetCharacterName(efk, _config.DogName);
+                    comp.SetCharacterFaction(efk, api.PlayerFactionId, 0);
+                    comp.SetCharacterFlag(efk, UnderrailGameApi.VanillaIgnorePlayerFriendlyFireFlag, true);
+                    comp.SetCharacterPassive(efk, false);
+                    if (_config.ScaleWithPlayerLevel)
+                    {
+                        comp.ScaleCharacterToLevel(efk, comp.GetPlayerLevel(), 1.0f);
+                    }
+                }
+                ApplyAiFollowProperties(comp, dog, true);
+                object bm6 = comp.GetAiAspect(dog);
+                if (bm6 != null) comp.InjectFollowTargetBehavior(bm6, 0.52f);
+                api.SpeakOverhead(amc, "Woof!", true);
+            }
+
+            _context.Logger.Info("Player recruited dog companion '" + _config.DogName + "'.");
+            if (_config.ShowCombatLogMessages)
+            {
+                api.PostCombatLog(_config.DogName + " has joined you as a companion!", 120, 235, 130);
+            }
+        }
+
+        private static void HandleSetFollowing(UnderrailGameApi api, UnderrailCompanionApi comp, bool follow)
+        {
+            comp.SetGlobalBool(KeyFollowing, follow);
+            object dog = FindDogInCurrentZone(comp);
+            if (dog != null)
+            {
+                ApplyAiFollowProperties(comp, dog, follow);
+                if (!follow)
+                {
+                    SaveWaitPosition(comp, dog);
+                }
+                object amc = comp.GetAmcAspect(dog);
+                api.SpeakOverhead(amc, follow ? "Woof!" : "*sits down*", true);
+            }
+
+            _context.Logger.Info("Dog companion '" + _config.DogName + "' mode changed: Following=" + follow);
+            if (_config.ShowCombatLogMessages)
+            {
+                api.PostCombatLog(
+                    follow ? (_config.DogName + " is now following you.") : (_config.DogName + " will wait here."),
+                    180, 220, 255);
+            }
+        }
+
+        private static void HandleSetPassive(UnderrailGameApi api, UnderrailCompanionApi comp, bool passive)
+        {
+            comp.SetGlobalBool(KeyPassive, passive);
+            object dog = FindDogInCurrentZone(comp);
+            if (dog != null)
+            {
+                object amc = comp.GetAmcAspect(dog);
+                object efk = api.GetCharacterFromAspect(amc);
+                if (efk != null)
+                {
+                    comp.SetCharacterPassive(efk, passive);
+                }
+                api.SpeakOverhead(amc, passive ? "*whines softly*" : "Grrr!", true);
+            }
+
+            _context.Logger.Info("Dog companion '" + _config.DogName + "' stance changed: Passive=" + passive);
+            if (_config.ShowCombatLogMessages)
+            {
+                api.PostCombatLog(
+                    passive ? (_config.DogName + " switched to Passive mode.") : (_config.DogName + " switched to Aggressive mode."),
+                    180, 220, 255);
+            }
+        }
+
+        private static void HandlePet(UnderrailGameApi api, UnderrailCompanionApi comp)
+        {
+            object dog = FindDogInCurrentZone(comp);
+            if (dog != null)
+            {
+                object amc = comp.GetAmcAspect(dog);
+                api.SpeakOverhead(amc, "*wags tail happily*", true);
+            }
+        }
+
+        private static void HandleDismissToSgs(UnderrailGameApi api, UnderrailCompanionApi comp)
+        {
+            comp.SetGlobalBool(KeyFollowing, false);
+            comp.SetGlobalString(KeyWaitZone, StartingZoneName);
+            comp.SetGlobalString(KeyWaitArea, string.Empty);
+            comp.SetGlobalFloat(KeyWaitX, -1f);
+            comp.SetGlobalFloat(KeyWaitY, -1f);
+
+            object dog = FindDogInCurrentZone(comp);
+            if (dog != null)
+            {
+                string currentZone = comp.GetCurrentZoneName();
+                if (string.Equals(currentZone, StartingZoneName, StringComparison.OrdinalIgnoreCase))
+                {
+                    ApplyAiFollowProperties(comp, dog, false);
+                    SaveWaitPosition(comp, dog);
+                }
+                else
+                {
+                    comp.DespawnEntity(dog);
+                }
+            }
+
+            _context.Logger.Info("Dismissed '" + _config.DogName + "' back to " + StartingZoneName + ".");
+            if (_config.ShowCombatLogMessages)
+            {
+                api.PostCombatLog(_config.DogName + " headed back to your quarters at SGS Level 5.", 220, 210, 150);
+            }
+        }
+
+        private static void HandleDoctorHealOrRevive(UnderrailGameApi api, UnderrailCompanionApi comp)
+        {
+            bool wasDowned = comp.GetGlobalBool(KeyDowned, false);
+            comp.SetGlobalBool(KeyDowned, false);
+            comp.SetGlobalFloat(KeyHpRatio, 1.0f);
+
+            object zone = comp.GetCurrentZone();
+            object existingDog = FindDogInCurrentZone(comp);
+
+            if (existingDog != null)
+            {
+                object amc = comp.GetAmcAspect(existingDog);
+                object efk = api.GetCharacterFromAspect(amc);
+                if (efk != null && !api.IsCharacterDead(efk) && !wasDowned)
+                {
+                    comp.HealCharacterFull(efk);
+                    api.SpeakOverhead(amc, "Woof!", true);
+                    _context.Logger.Info("Doctor healed '" + _config.DogName + "' to full HP.");
+                    if (_config.ShowCombatLogMessages)
+                    {
+                        api.PostCombatLog("The doctor healed " + _config.DogName + " back to full health!", 120, 235, 130);
+                    }
+                    return;
+                }
+
+                // Despawn fallen/corpse entity before respawning fresh at full health
+                comp.DespawnEntity(existingDog);
+            }
+
+            // Revive & respawn right beside the player in the doctor's clinic
+            comp.SetGlobalBool(KeyFollowing, true);
+            bool passive = comp.GetGlobalBool(KeyPassive, false);
+
+            object player = comp.GetPlayerEntity();
+            object playerArea = comp.GetEntityArea(player);
+            object playerPos = comp.GetEntityPosition(player);
+
+            if (zone != null && playerArea != null && playerPos != null)
+            {
+                object revived = SpawnAndConfigureDog(api, comp, playerArea, playerPos, true, true, passive, 1.0f);
+                if (revived != null)
+                {
+                    api.SpeakOverhead(comp.GetAmcAspect(revived), "Woof!", true);
+                }
+            }
+
+            _context.Logger.Info("Doctor revived '" + _config.DogName + "' at full HP beside the player.");
+            if (_config.ShowCombatLogMessages)
+            {
+                api.PostCombatLog("The doctor revived and healed " + _config.DogName + "! He is back at your side.", 120, 235, 130);
+            }
+        }
+
+        private static object FindDogInCurrentZone(UnderrailCompanionApi comp)
+        {
+            object zone = comp.GetCurrentZone();
+            if (zone == null) return null;
+            List<object> dogs = comp.FindEntitiesByGuid(zone, DogEntityGuid);
+            return dogs.Count > 0 ? dogs[0] : null;
+        }
+    }
+}

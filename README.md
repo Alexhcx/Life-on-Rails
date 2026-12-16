@@ -4,9 +4,10 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 ## Project Structure
 
-- `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, and `UnderrailGameApi` (centralized reflection bridge to Underrail's obfuscated internals).
+- `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, and `UnderrailCompanionApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe`, discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
-- `src/Modules/AlliesFriendlyFire/` -> First module: configurable friendly-fire hit tolerance for allies during turn-based combat.
+- `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
+- `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, and doctor revival.
 - `build.ps1` -> Compiles the framework, loader, and all modules into `dist/` using Windows' built-in .NET Framework 4.0 `csc.exe`.
 - `install.ps1` -> Deploys `dist/` into your Underrail installation directory while preserving existing user configuration files.
 
@@ -39,6 +40,11 @@ On first launch, the loader creates `UnderrailMods/modules.json`:
   "Modules": [
     {
       "Id": "AlliesFriendlyFire",
+      "Enabled": true,
+      "LoadOrder": 100
+    },
+    {
+      "Id": "DogCompanion",
       "Enabled": true,
       "LoadOrder": 100
     }
@@ -91,6 +97,43 @@ Configuration file (auto-generated at `UnderrailMods/Modules/AlliesFriendlyFire/
 - **`ShowAllyBarks`** *(default `true`)*: Displays a random overhead speech bark above allies when hit by tolerated friendly fire.
 - **`AllyHitBarks`**: Customizable list of random lines allies can shout when hit (avoids repeating the same line back-to-back on the same NPC).
 - **`ExcludedFactionIds`** *(default `[]`)*: Optional list of faction IDs that keep vanilla friendly-fire behavior.
+
+---
+
+### 2. `DogCompanion`
+
+Adds a recruitable dog companion right outside your quarters at the start of the game (**South Gate Station, Level 5 / `StationAlpha-Level5`**) powered by Underrail's Heavy Duty DLC companion-following AI (`FollowTarget`).
+
+**Features:**
+- **Early Recruitment**: Click the stray dog waiting outside your SGS Level 5 quarters to talk and recruit him.
+- **Native Command Dialogue**: Talk to your dog at any time to check his Level/HP/Mode, tell him to **Follow me** or **Wait right here**, toggle **Aggressive / Passive** combat stance, **Pet** him, or **Dismiss** him back to your quarters at SGS Level 5.
+- **Cross-Zone Persistence**: Companion state, wait location, and HP are stored directly in Underrail's save-game global properties so they travel cleanly across zones and saves without duplicating entities.
+- **Automatic Level Scaling**: Automatically scales level, physical abilities, combat skills, and Max HP to match the player's level.
+- **Non-Permanent Death & Universal Doctor Revival**: If your dog falls in combat, he stays downed until you talk to **any doctor** in the game (e.g., Dr. Pasquale at SGS, Dr. Mordre, Dr. Oliver, Formedicator, etc.) and select `"My dog is hurt! Can you heal him?"` to revive and respawn him at full health beside you (also works to heal an injured dog).
+
+Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config.json`):
+
+```json
+{
+  "DogName": "Rex",
+  "UnrecruitedName": "Stray Dog",
+  "BlueprintPath": "locale\\creatures\\dog",
+  "FollowDistance": 2.5,
+  "ScaleWithPlayerLevel": true,
+  "HealOnZoneTransition": false,
+  "ShowCombatLogMessages": true,
+  "DoctorHealDialogLine": "My dog is hurt! Can you heal him?"
+}
+```
+
+- **`DogName`** *(default `"Rex"`)*: Display name of your dog after recruitment.
+- **`UnrecruitedName`** *(default `"Stray Dog"`)*: Display name before recruitment outside your SGS Level 5 quarters.
+- **`BlueprintPath`** *(default `"locale\\creatures\\dog"`)*: Underrail entity blueprint path used to spawn the dog.
+- **`FollowDistance`** *(default `2.5`)*: Target tile distance maintained by the `FollowTarget` AI behavior while following the player.
+- **`ScaleWithPlayerLevel`** *(default `true`)*: Automatically scales the dog's level, core physical abilities, combat skills, and Max HP with the player's level.
+- **`HealOnZoneTransition`** *(default `false`)*: If `true`, restores the dog to full HP whenever transitioning to a new zone (only while alive; downed dogs still require a doctor).
+- **`ShowCombatLogMessages`** *(default `true`)*: Posts status notifications (recruitment, stance/follow changes, downed warning, doctor revival) to Underrail's combat log.
+- **`DoctorHealDialogLine`** *(default `"My dog is hurt! Can you heal him?"`)*: Dialogue choice text injected into doctor conversations when the dog is injured or downed.
 
 ---
 
