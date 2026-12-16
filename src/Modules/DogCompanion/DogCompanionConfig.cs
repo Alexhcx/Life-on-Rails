@@ -227,6 +227,18 @@ namespace DogCompanion
         [DataMember(Order = 21)]
         public string RetreatPlayerBark { get; set; }
 
+        /// <summary>
+        /// When true, enables a persistent loot pack on the dog accessible through his dialogue menu.
+        /// </summary>
+        [DataMember(Order = 22)]
+        public bool EnableDogPack { get; set; }
+
+        /// <summary>
+        /// Maximum total item weight the dog can carry in his pack (default 20.0; set 0 for unlimited).
+        /// </summary>
+        [DataMember(Order = 23)]
+        public float MaxCarryWeight { get; set; }
+
         public DogCompanionConfig()
         {
             ApplyDefaults();
@@ -267,6 +279,8 @@ namespace DogCompanion
             PanicFearDurationTurns = 2;
             RetreatHotkey = "K";
             RetreatPlayerBark = "Get back, {0}!";
+            EnableDogPack = true;
+            MaxCarryWeight = 20.0f;
         }
 
         public void EnsureNestedDefaults()
@@ -281,6 +295,7 @@ namespace DogCompanion
             if (PanicFearDurationTurns < 1) PanicFearDurationTurns = 1;
             if (RetreatHotkey == null) RetreatHotkey = "K";
             if (RetreatPlayerBark == null) RetreatPlayerBark = "Get back, {0}!";
+            if (MaxCarryWeight < 0f) MaxCarryWeight = 0f;
             if (BaseAbilities == null) BaseAbilities = new DogBaseAbilitiesConfig();
             if (BaseSkills == null) BaseSkills = new DogBaseSkillsConfig();
         }

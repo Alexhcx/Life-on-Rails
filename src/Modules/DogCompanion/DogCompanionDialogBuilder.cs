@@ -18,6 +18,7 @@ namespace DogCompanion
         public const string TagPet = "mod_dog_pet";
         public const string TagDismissSgs = "mod_dog_dismiss_sgs";
         public const string TagDoctorHeal = "mod_dog_doctor_heal";
+        public const string TagOpenPack = "mod_dog_open_pack";
 
         private static readonly string[] DoctorNameKeywords =
         {
@@ -49,7 +50,10 @@ namespace DogCompanion
             int curHp,
             int maxHp,
             string abilitiesSummary,
-            string skillsSummary)
+            string skillsSummary,
+            bool showPackOption,
+            double packCurrentWeight,
+            float packMaxWeight)
         {
             object playerActor;
             object dogActor;
@@ -79,9 +83,16 @@ namespace DogCompanion
             }
 
             string modeText = (following ? "Following" : "Waiting") + ", " + (passive ? "Passive" : "Aggressive");
+            string packSummary = string.Empty;
+            if (showPackOption)
+            {
+                packSummary = packMaxWeight > 0f
+                    ? string.Format(System.Globalization.CultureInfo.InvariantCulture, " | Pack: {0:0.0}/{1:0.0}", packCurrentWeight, packMaxWeight)
+                    : string.Format(System.Globalization.CultureInfo.InvariantCulture, " | Pack: {0:0.0}", packCurrentWeight);
+            }
             string statusLine = string.Format(
-                "{0} looks up at you attentively, waiting for your signal.\r\n\r\n[Level {1} | HP: {2}/{3} | Mode: {4}]",
-                config.DogName, level, curHp, maxHp, modeText);
+                "{0} looks up at you attentively, waiting for your signal.\r\n\r\n[Level {1} | HP: {2}/{3}{4} | Mode: {5}]",
+                config.DogName, level, curHp, maxHp, packSummary, modeText);
             if (!string.IsNullOrEmpty(abilitiesSummary))
             {
                 statusLine += "\r\n[" + abilitiesSummary + "]";
@@ -93,6 +104,14 @@ namespace DogCompanion
 
             object recruitedRoot = api.CreateDialogNode(statusLine, dogActor, playerActor);
             api.SetDialogRoot(dialog, recruitedRoot);
+
+            if (showPackOption)
+            {
+                string packChoiceText = packMaxWeight > 0f
+                    ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "Open your pack ({0:0.0}/{1:0.0} wt).", packCurrentWeight, packMaxWeight)
+                    : string.Format(System.Globalization.CultureInfo.InvariantCulture, "Open your pack ({0:0.0} wt).", packCurrentWeight);
+                api.AddResponseChoice(recruitedRoot, packChoiceText, TagOpenPack, null);
+            }
 
             if (following)
             {

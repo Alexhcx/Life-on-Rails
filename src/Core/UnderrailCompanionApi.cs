@@ -76,6 +76,7 @@ namespace UnderrailModFramework
         public MethodInfo StartDialogByModelMethod { get; private set; }   // dka::amv(...)
         public MethodInfo DialogExecuteActionsMethod { get; private set; } // dzc::b(bq8, bq8)
         public MethodInfo DialogNodeGetResponsesMethod { get; private set; } // ad7::a(bq8, bq8)
+        public MethodInfo ItemTransferMethod { get; private set; }         // c69::a(ebk, ebk, coh, bool)
 
         // Core types
         private Type _c5xType;
@@ -273,6 +274,35 @@ namespace UnderrailModFramework
         private MethodInfo _dkaIsInputBlockedMethod;   // dka::alg() -> bool
         private FieldInfo _dkaSubInterfaceField;       // dka::g (e26)
         private MethodInfo _subInterfaceIsOpenMethod;  // LocaleSubInterfaceController::j() -> bool
+
+        // Companion Loot Pack Container UI & Weight Limit API (ps/dka, aiq, ece, c15, dcw, b3w, dkk, coh, bk3, c69)
+        public bool HasContainerPackApi { get; private set; }
+        private MethodInfo _getUiServiceMethod;        // bpo::GetService<ps>() -> dka
+        private MethodInfo _dkaCloseOverlaysMethod;    // dka::d()
+        private MethodInfo _dkaOpenInventoryMethod;    // dka::alv()
+        private FieldInfo _dkaContainerCtrlField;      // dka::e (aiq)
+        private MethodInfo _containerCtrlIsOpenMethod; // LocaleSubInterfaceController<c15,ece>::j() -> bool
+        private MethodInfo _containerCtrlCloseMethod;  // LocaleSubInterfaceController<c15,ece>::ad()
+        private MethodInfo _containerCtrlOpenMethod;   // LocaleSubInterfaceController<c15,ece>::a(ece)
+        private MethodInfo _containerCtrlGetWindowMethod; // LocaleSubInterfaceController<c15,ece>::h() -> c15
+        private MethodInfo _containerCtrlGetOwnerMethod;  // aiq::a() -> object
+        private ConstructorInfo _eceCtor;              // ece::.ctor(string, c5x, dbi, csy, bool, object)
+        private MethodInfo _c15SetTitleMethod;         // euz::g(string)
+        private Type _dcwType;                         // dcw (Inventory)
+        private ConstructorInfo _dcwCtor;              // dcw::.ctor()
+        private MethodInfo _dcwGetTotalWeightMethod;   // dcw::a() -> double
+        private MethodInfo _dcwGetItemsMethod;         // dcw::z2() -> List<coh>
+        private Type _b3wType;                         // b3w (InventoryGridControl)
+        private MethodInfo _b3wGetInventoryMethod;     // b3w::x() -> dbi
+        private Type _dkkType;                         // dkk (InventorySlotControl)
+        private MethodInfo _dkkGetInventoryMethod;     // dkk::d() -> dbi
+        private MethodInfo _ebkGetCurrentItemMethod;   // ebk::yx() -> coh
+        private MethodInfo _cohGetWeightMethod;        // coh::f() -> double
+        private MethodInfo _cohGetStackCountMethod;    // coh::agg() -> int
+        private MethodInfo _cohGetTemplateMethod;      // coh::agj() -> bk3
+        private MethodInfo _bk3GetUnitWeightMethod;    // bk3::a4() -> double
+        private MethodInfo _bk3GetMaxStackMethod;      // bk3::be() -> int
+        private MethodInfo _c69CanStackMethod;         // c69::a(coh, coh) -> bool
 
         // Dialog aspect & DialogModel
         private ConstructorInfo _bn5Ctor;              // bn5::.ctor(c5x)
@@ -610,9 +640,10 @@ namespace UnderrailModFramework
                     }, null);
                 }
 
-                // Stealth sync, survival, and vehicle APIs
+                // Stealth sync, survival, vehicle, and container pack APIs
                 ResolveStealthSymbols(efkType, amcType, Any);
                 ResolveFearRetreatAndHotkeySymbols(bpoType, efkType, amcType, dkaType, genericGetService, Any, AnyFlat);
+                ResolveContainerPackSymbols(dkaType, genericGetService, Any, AnyFlat);
 
                 // Dialog aspect & DialogModel
                 _bn5Ctor = _bn5Type.GetConstructor(Any, null, new[] { _c5xType }, null);
@@ -1233,6 +1264,296 @@ namespace UnderrailModFramework
             catch (Exception ex)
             {
                 _logger.Warn("Failed to resolve companion survival APIs: " + ex.Message);
+            }
+        }
+
+        private void ResolveContainerPackSymbols(
+            Type dkaType,
+            MethodInfo genericGetService,
+            BindingFlags any,
+            BindingFlags anyFlat)
+        {
+            try
+            {
+                Type psType = _gameAsm.GetType("ps", false);
+                Type eceType = _gameAsm.GetType("ece", false);
+                Type c15Type = _gameAsm.GetType("c15", false);
+                Type dbiType = _gameAsm.GetType("dbi", false);
+                Type csyType = _gameAsm.GetType("csy", false);
+                Type ebkType = _gameAsm.GetType("ebk", false);
+                Type cohType = _gameAsm.GetType("coh", false);
+                Type bk3Type = _gameAsm.GetType("bk3", false);
+                Type c69Type = _gameAsm.GetType("c69", false);
+                _dcwType = _gameAsm.GetType("dcw", false);
+                _b3wType = _gameAsm.GetType("b3w", false);
+                _dkkType = _gameAsm.GetType("dkk", false);
+
+                if (psType != null && genericGetService != null)
+                {
+                    _getUiServiceMethod = genericGetService.MakeGenericMethod(psType);
+                }
+
+                if (dkaType != null)
+                {
+                    _dkaCloseOverlaysMethod = dkaType.GetMethod("d", any, null, Type.EmptyTypes, null);
+                    _dkaOpenInventoryMethod = dkaType.GetMethod("alv", any, null, Type.EmptyTypes, null);
+                    _dkaContainerCtrlField = dkaType.GetField("e", any);
+                    if (_dkaContainerCtrlField != null && _dkaContainerCtrlField.FieldType != null && eceType != null)
+                    {
+                        Type aiqType = _dkaContainerCtrlField.FieldType;
+                        _containerCtrlGetOwnerMethod = aiqType.GetMethod("a", any, null, Type.EmptyTypes, null);
+                        _containerCtrlIsOpenMethod = aiqType.GetMethod("j", anyFlat, null, Type.EmptyTypes, null);
+                        _containerCtrlCloseMethod = aiqType.GetMethod("ad", anyFlat, null, Type.EmptyTypes, null);
+                        _containerCtrlOpenMethod = aiqType.GetMethod("a", anyFlat, null, new[] { eceType }, null);
+                        _containerCtrlGetWindowMethod = aiqType.GetMethod("h", anyFlat, null, Type.EmptyTypes, null);
+                    }
+                }
+
+                if (eceType != null && _c5xType != null && dbiType != null && csyType != null)
+                {
+                    _eceCtor = eceType.GetConstructor(any, null, new[]
+                    {
+                        typeof(string), _c5xType, dbiType, csyType, typeof(bool), typeof(object)
+                    }, null);
+                }
+
+                if (c15Type != null)
+                {
+                    _c15SetTitleMethod = c15Type.GetMethod("g", anyFlat, null, new[] { typeof(string) }, null);
+                }
+
+                if (_dcwType != null)
+                {
+                    _dcwCtor = _dcwType.GetConstructor(any, null, Type.EmptyTypes, null);
+                    _dcwGetTotalWeightMethod = _dcwType.GetMethod("a", any, null, Type.EmptyTypes, null);
+                    _dcwGetItemsMethod = _dcwType.GetMethod("z2", any, null, Type.EmptyTypes, null);
+                }
+
+                if (_b3wType != null)
+                {
+                    _b3wGetInventoryMethod = _b3wType.GetMethod("x", any, null, Type.EmptyTypes, null);
+                }
+
+                if (_dkkType != null)
+                {
+                    _dkkGetInventoryMethod = _dkkType.GetMethod("d", any, null, Type.EmptyTypes, null);
+                }
+
+                if (ebkType != null)
+                {
+                    _ebkGetCurrentItemMethod = ebkType.GetMethod("yx", any, null, Type.EmptyTypes, null);
+                }
+
+                if (cohType != null)
+                {
+                    _cohGetWeightMethod = cohType.GetMethod("f", any, null, Type.EmptyTypes, null);
+                    _cohGetStackCountMethod = cohType.GetMethod("agg", any, null, Type.EmptyTypes, null);
+                    _cohGetTemplateMethod = cohType.GetMethod("agj", any, null, Type.EmptyTypes, null);
+                }
+
+                if (bk3Type != null)
+                {
+                    _bk3GetUnitWeightMethod = bk3Type.GetMethod("a4", any, null, Type.EmptyTypes, null);
+                    _bk3GetMaxStackMethod = bk3Type.GetMethod("be", any, null, Type.EmptyTypes, null);
+                }
+
+                if (c69Type != null && ebkType != null && cohType != null)
+                {
+                    ItemTransferMethod = c69Type.GetMethod("a", any, null, new[] { ebkType, ebkType, cohType, typeof(bool) }, null);
+                    _c69CanStackMethod = c69Type.GetMethod("a", any, null, new[] { cohType, cohType }, null);
+                }
+
+                HasContainerPackApi =
+                    _getUiServiceMethod != null &&
+                    _dkaCloseOverlaysMethod != null &&
+                    _dkaContainerCtrlField != null &&
+                    _containerCtrlIsOpenMethod != null &&
+                    _containerCtrlCloseMethod != null &&
+                    _containerCtrlOpenMethod != null &&
+                    _eceCtor != null &&
+                    _dcwType != null &&
+                    _dcwCtor != null &&
+                    _dcwGetTotalWeightMethod != null &&
+                    _b3wGetInventoryMethod != null &&
+                    _dkkGetInventoryMethod != null &&
+                    _cohGetWeightMethod != null &&
+                    ItemTransferMethod != null;
+
+                _logger.Info("Companion container pack API resolved: HasContainerPackApi=" + HasContainerPackApi);
+            }
+            catch (Exception ex)
+            {
+                HasContainerPackApi = false;
+                _logger.Warn("Failed to resolve companion container pack API: " + ex.Message);
+            }
+        }
+
+        public object GetOrCreateGlobalInventory(string propertyKey)
+        {
+            if (!HasContainerPackApi || string.IsNullOrEmpty(propertyKey)) return null;
+            object props = GetGlobalProperties();
+            if (props == null) return null;
+
+            object existing = GetProperty(props, propertyKey);
+            if (existing != null && _dcwType.IsInstanceOfType(existing))
+            {
+                return existing;
+            }
+
+            object created = _dcwCtor.Invoke(null);
+            if (created != null)
+            {
+                SetProperty(props, propertyKey, created);
+            }
+            return created;
+        }
+
+        public object GetGlobalInventoryIfExists(string propertyKey)
+        {
+            if (!HasContainerPackApi || string.IsNullOrEmpty(propertyKey)) return null;
+            object props = GetGlobalProperties();
+            if (props == null) return null;
+
+            object existing = GetProperty(props, propertyKey);
+            return (existing != null && _dcwType.IsInstanceOfType(existing)) ? existing : null;
+        }
+
+        public double GetInventoryWeight(object dcw)
+        {
+            if (dcw == null || _dcwGetTotalWeightMethod == null) return 0.0;
+            return (double)_dcwGetTotalWeightMethod.Invoke(dcw, null);
+        }
+
+        public int GetInventoryItemCount(object dcw)
+        {
+            if (dcw == null || _dcwGetItemsMethod == null) return 0;
+            IList items = _dcwGetItemsMethod.Invoke(dcw, null) as IList;
+            return items != null ? items.Count : 0;
+        }
+
+        public object GetInventoryFromSlotOrPanel(object ebk)
+        {
+            if (ebk == null) return null;
+            if (_b3wType != null && _b3wType.IsInstanceOfType(ebk) && _b3wGetInventoryMethod != null)
+            {
+                return _b3wGetInventoryMethod.Invoke(ebk, null);
+            }
+            if (_dkkType != null && _dkkType.IsInstanceOfType(ebk) && _dkkGetInventoryMethod != null)
+            {
+                return _dkkGetInventoryMethod.Invoke(ebk, null);
+            }
+            return null;
+        }
+
+        public double GetItemWeight(object coh)
+        {
+            if (coh == null || _cohGetWeightMethod == null) return 0.0;
+            return (double)_cohGetWeightMethod.Invoke(coh, null);
+        }
+
+        public string GetItemDisplayName(object coh)
+        {
+            if (coh == null) return "item";
+            string s = coh.ToString();
+            return string.IsNullOrEmpty(s) ? "item" : s;
+        }
+
+        /// <summary>
+        /// Computes the exact net weight added to dst's container when movingItem is transferred into dst,
+        /// accurately handling partial stack merges and slot swaps.
+        /// </summary>
+        public double ComputeTransferNetWeightDelta(object dstEbk, object movingItem)
+        {
+            if (movingItem == null) return 0.0;
+            double movingWeight = GetItemWeight(movingItem);
+            if (dstEbk == null || _ebkGetCurrentItemMethod == null) return movingWeight;
+
+            object existingItem = _ebkGetCurrentItemMethod.Invoke(dstEbk, null);
+            if (existingItem == null) return movingWeight;
+
+            // Check if c69::a will merge stacks instead of swapping
+            if (_c69CanStackMethod != null && _cohGetStackCountMethod != null &&
+                _cohGetTemplateMethod != null && _bk3GetMaxStackMethod != null && _bk3GetUnitWeightMethod != null)
+            {
+                bool canStack = (bool)_c69CanStackMethod.Invoke(null, new object[] { movingItem, existingItem });
+                if (canStack)
+                {
+                    int existingCount = (int)_cohGetStackCountMethod.Invoke(existingItem, null);
+                    object template = _cohGetTemplateMethod.Invoke(existingItem, null);
+                    if (template != null)
+                    {
+                        int maxStack = (int)_bk3GetMaxStackMethod.Invoke(template, null);
+                        if (existingCount < maxStack)
+                        {
+                            int movingCount = (int)_cohGetStackCountMethod.Invoke(movingItem, null);
+                            int transferCount = Math.Min(movingCount, maxStack - existingCount);
+                            double unitWeight = (double)_bk3GetUnitWeightMethod.Invoke(template, null);
+                            return unitWeight * transferCount;
+                        }
+                    }
+                }
+            }
+
+            // Otherwise c69::a will swap movingItem with existingItem
+            double existingWeight = GetItemWeight(existingItem);
+            return movingWeight - existingWeight;
+        }
+
+        public bool OpenContainerPackUi(object dcw, string title, object ownerToken)
+        {
+            if (!HasContainerPackApi || dcw == null) return false;
+            object dka = _getUiServiceMethod.Invoke(null, null);
+            object player = GetPlayerEntity();
+            if (dka == null || player == null) return false;
+
+            object containerCtrl = _dkaContainerCtrlField.GetValue(dka);
+            if (containerCtrl == null) return false;
+
+            if ((bool)_containerCtrlIsOpenMethod.Invoke(containerCtrl, null))
+            {
+                _containerCtrlCloseMethod.Invoke(containerCtrl, null);
+            }
+
+            // Close dialog/other overlays cleanly, open player inventory on the right, and open the container on the left
+            _dkaCloseOverlaysMethod.Invoke(dka, null);
+            if (_dkaOpenInventoryMethod != null)
+            {
+                _dkaOpenInventoryMethod.Invoke(dka, null);
+            }
+
+            object ece = _eceCtor.Invoke(new object[]
+            {
+                title ?? "Pack", player, dcw, null, false, ownerToken
+            });
+            _containerCtrlOpenMethod.Invoke(containerCtrl, new object[] { ece });
+            return true;
+        }
+
+        public void UpdateOpenContainerTitle(object expectedOwnerToken, string newTitle)
+        {
+            if (!HasContainerPackApi || _containerCtrlGetWindowMethod == null || _c15SetTitleMethod == null) return;
+            try
+            {
+                object dka = _getUiServiceMethod.Invoke(null, null);
+                if (dka == null) return;
+                object containerCtrl = _dkaContainerCtrlField.GetValue(dka);
+                if (containerCtrl == null || !(bool)_containerCtrlIsOpenMethod.Invoke(containerCtrl, null)) return;
+
+                if (expectedOwnerToken != null && _containerCtrlGetOwnerMethod != null)
+                {
+                    object currentOwner = _containerCtrlGetOwnerMethod.Invoke(containerCtrl, null);
+                    if (!ReferenceEquals(currentOwner, expectedOwnerToken)) return;
+                }
+
+                object c15Window = _containerCtrlGetWindowMethod.Invoke(containerCtrl, null);
+                if (c15Window != null)
+                {
+                    _c15SetTitleMethod.Invoke(c15Window, new object[] { newTitle ?? "Pack" });
+                }
+            }
+            catch
+            {
+                // Cosmetic title refresh failure should never affect gameplay.
             }
         }
 

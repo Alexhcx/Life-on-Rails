@@ -10,7 +10,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.6.3"; } }
+        public string Version { get { return "1.7.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -41,6 +41,7 @@ namespace DogCompanion
         private const string KeyWaitY = "mod_dog_wait_y";
         private const string KeyWaitZ = "mod_dog_wait_z";
         private const string KeyHpRatio = "mod_dog_hp_ratio";
+        private const string KeyDogPack = "mod_dog_pack";
 
         // Faction IDs
         private const string SgsDogsFactionId = "southGateStation_dogs";
@@ -82,6 +83,11 @@ namespace DogCompanion
         private static bool _activeDoctorHasServiceHubs;
         private static readonly HashSet<object> _injectedDoctorReplyNodes = new HashSet<object>();
         private static readonly HashSet<object> _injectedDoctorHubNodes = new HashSet<object>();
+
+        // Persistent loot pack container state
+        private static readonly object DogPackOwnerToken = new object();
+        private static object _activeDogPackDcw;
+        private static DateTime _lastPackOverweightLogUtc = DateTime.MinValue;
 
         private const float RetreatStayDistanceTiles = 2.2f;
 
@@ -243,10 +249,19 @@ namespace DogCompanion
                     prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnDialogNodeGetResponsesPrefix"));
             }
 
+            if (comp.HasContainerPackApi && comp.ItemTransferMethod != null)
+            {
+                context.Harmony.Patch(
+                    comp.ItemTransferMethod,
+                    prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnItemTransferPrefix"),
+                    postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnItemTransferPostfix"));
+            }
+
             context.Logger.Info(string.Format(
-                "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}, BaseLevel={4}, BaseHealth={5}, MatchPlayerStealth={6}, PanicMode={7} (<={8}% HP, {9}t), RetreatHotkey='{10}'",
+                "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}, BaseLevel={4}, BaseHealth={5}, MatchPlayerStealth={6}, PanicMode={7} (<={8}% HP, {9}t), RetreatHotkey='{10}', Pack={11} (MaxWeight={12:0.0})",
                 _config.DogName, _config.BlueprintPath, _config.FollowDistance, _config.ScaleWithPlayerLevel, _config.BaseLevel, _config.BaseHealth,
-                _config.MatchPlayerStealth, _config.EnablePanicMode, _config.PanicHealthPercent, _config.PanicFearDurationTurns, _config.RetreatHotkey));
+                _config.MatchPlayerStealth, _config.EnablePanicMode, _config.PanicHealthPercent, _config.PanicFearDurationTurns, _config.RetreatHotkey,
+                _config.EnableDogPack && comp.HasContainerPackApi, _config.MaxCarryWeight));
         }
 
         public void Unload()
@@ -345,6 +360,7 @@ namespace DogCompanion
 
         private static void OnLoadGamePostfix()
         {
+            _activeDogPackDcw = null;
             EnsureDogForCurrentZone("LoadGame");
         }
 
@@ -1446,8 +1462,21 @@ namespace DogCompanion
                     }
                 }
 
+                bool showPack = recruited && _config.EnableDogPack && comp.HasContainerPackApi;
+                double packWeight = 0.0;
+                if (showPack)
+                {
+                    object packDcw = comp.GetGlobalInventoryIfExists(KeyDogPack);
+                    if (packDcw != null)
+                    {
+                        _activeDogPackDcw = packDcw;
+                        packWeight = comp.GetInventoryWeight(packDcw);
+                    }
+                }
+
                 object customDialog = DogCompanionDialogBuilder.BuildDogDialog(
-                    comp, _config, recruited, following, passive, level, curHp, maxHp, abilitiesSummary, skillsSummary);
+                    comp, _config, recruited, following, passive, level, curHp, maxHp,
+                    abilitiesSummary, skillsSummary, showPack, packWeight, _config.MaxCarryWeight);
 
                 object ret = comp.StartDialogByModelMethod.Invoke(__instance, new object[]
                 {
@@ -1619,11 +1648,141 @@ namespace DogCompanion
                     case DogCompanionDialogBuilder.TagDoctorHeal:
                         HandleDoctorHealOrRevive(api, comp);
                         break;
+                    case DogCompanionDialogBuilder.TagOpenPack:
+                        HandleOpenPack(api, comp);
+                        break;
                 }
             }
             catch (Exception ex)
             {
                 _context.Logger.Error("Error in OnDialogActionPostfix.", ex);
+            }
+        }
+
+        // --- Loot Pack Container & Weight Limit Hooks ---
+
+        private static string FormatDogPackTitle(double currentWeight)
+        {
+            if (_config != null && _config.MaxCarryWeight > 0f)
+            {
+                return string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0}'s Pack ({1:0.0} / {2:0.0})",
+                    _config.DogName, currentWeight, _config.MaxCarryWeight);
+            }
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "{0}'s Pack ({1:0.0})",
+                _config != null ? _config.DogName : "Dog", currentWeight);
+        }
+
+        private static void HandleOpenPack(UnderrailGameApi api, UnderrailCompanionApi comp)
+        {
+            if (!_config.EnableDogPack || !comp.HasContainerPackApi) return;
+
+            object packDcw = comp.GetOrCreateGlobalInventory(KeyDogPack);
+            if (packDcw == null)
+            {
+                _context.Logger.Warn("Failed to obtain or create persistent dog pack inventory.");
+                return;
+            }
+
+            _activeDogPackDcw = packDcw;
+            double curWeight = comp.GetInventoryWeight(packDcw);
+            string title = FormatDogPackTitle(curWeight);
+
+            if (comp.OpenContainerPackUi(packDcw, title, DogPackOwnerToken))
+            {
+                _context.Logger.Info(string.Format(
+                    CultureInfo.InvariantCulture,
+                    "Opened companion pack UI for '{0}' ({1:0.0}/{2:0.0} wt, {3} item stack(s)).",
+                    _config.DogName, curWeight, _config.MaxCarryWeight, comp.GetInventoryItemCount(packDcw)));
+            }
+        }
+
+        private static bool OnItemTransferPrefix(object __0, object __1, object __2, ref bool __result)
+        {
+            if (_context == null || _config == null || !_config.EnableDogPack || _config.MaxCarryWeight <= 0f) return true;
+            if (_activeDogPackDcw == null || __1 == null || __2 == null) return true;
+
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+                if (!comp.HasContainerPackApi) return true;
+
+                object dstInv = comp.GetInventoryFromSlotOrPanel(__1);
+                if (!ReferenceEquals(dstInv, _activeDogPackDcw)) return true;
+
+                object srcInv = comp.GetInventoryFromSlotOrPanel(__0);
+                if (ReferenceEquals(srcInv, _activeDogPackDcw))
+                {
+                    // Reordering or stacking items already inside the dog's pack does not add weight.
+                    return true;
+                }
+
+                double curWeight = comp.GetInventoryWeight(_activeDogPackDcw);
+                double deltaWeight = comp.ComputeTransferNetWeightDelta(__1, __2);
+                double maxWeight = _config.MaxCarryWeight;
+
+                if (deltaWeight > 0.0 && (curWeight + deltaWeight) > (maxWeight + 0.0001))
+                {
+                    DateTime now = DateTime.UtcNow;
+                    if ((now - _lastPackOverweightLogUtc).TotalMilliseconds >= 250.0)
+                    {
+                        _lastPackOverweightLogUtc = now;
+                        string itemName = comp.GetItemDisplayName(__2);
+                        _context.Logger.Info(string.Format(
+                            CultureInfo.InvariantCulture,
+                            "Blocked transfer of '{0}' (+{1:0.0} wt) into '{2}'s pack ({3:0.0}/{4:0.0} wt).",
+                            itemName, deltaWeight, _config.DogName, curWeight, maxWeight));
+
+                        if (_config.ShowCombatLogMessages)
+                        {
+                            api.PostCombatLog(
+                                string.Format(
+                                    CultureInfo.InvariantCulture,
+                                    "{0} cannot carry {1} (+{2:0.0} wt — pack is at {3:0.0}/{4:0.0} max weight).",
+                                    _config.DogName, itemName, deltaWeight, curWeight, maxWeight),
+                                255, 190, 90);
+                        }
+                    }
+
+                    __result = false;
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnItemTransferPrefix (dog pack weight check).", ex);
+            }
+
+            return true;
+        }
+
+        private static void OnItemTransferPostfix(object __0, object __1, bool __result)
+        {
+            if (!__result || _context == null || _config == null || !_config.EnableDogPack) return;
+            if (_activeDogPackDcw == null) return;
+
+            try
+            {
+                UnderrailCompanionApi comp = _context.GameApi.Companion;
+                if (!comp.HasContainerPackApi) return;
+
+                object srcInv = comp.GetInventoryFromSlotOrPanel(__0);
+                object dstInv = comp.GetInventoryFromSlotOrPanel(__1);
+                if (!ReferenceEquals(srcInv, _activeDogPackDcw) && !ReferenceEquals(dstInv, _activeDogPackDcw))
+                {
+                    return;
+                }
+
+                double newWeight = comp.GetInventoryWeight(_activeDogPackDcw);
+                comp.UpdateOpenContainerTitle(DogPackOwnerToken, FormatDogPackTitle(newWeight));
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnItemTransferPostfix (dog pack title refresh).", ex);
             }
         }
 
