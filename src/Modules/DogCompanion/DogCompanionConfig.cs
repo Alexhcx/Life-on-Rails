@@ -74,10 +74,10 @@ namespace DogCompanion
 
         private void ApplyDefaults()
         {
-            Melee = 15;
-            Dodge = 20;
-            Evasion = 20;
-            Stealth = 15;
+            Melee = 5;
+            Dodge = 10;
+            Evasion = 10;
+            Stealth = 8;
         }
 
         public Dictionary<string, int> ToOverrideDictionary()
