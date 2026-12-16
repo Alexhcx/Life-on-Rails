@@ -1,0 +1,982 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+
+namespace UnderrailModFramework
+{
+    /// <summary>
+    /// Reflection bridge for spawning/despawning companions, zone transitions,
+    /// Heavy Duty-style FollowTarget AI injection, character level scaling,
+    /// and native in-memory Underrail dialogues.
+    /// </summary>
+    public sealed class UnderrailCompanionApi
+    {
+        public bool IsInitialized { get; private set; }
+
+        // Harmony hook target methods
+        public MethodInfo ZoneEnterMethod { get; private set; }            // d6f::ars()
+        public MethodInfo ZoneExitMethod { get; private set; }             // d6f::arr(bool)
+        public MethodInfo AiCreateBehaviorMethod { get; private set; }     // bm6::h()
+        public MethodInfo StartDialogByNameMethod { get; private set; }    // dka::amu(...)
+        public MethodInfo StartDialogByModelMethod { get; private set; }   // dka::amv(...)
+        public MethodInfo DialogExecuteActionsMethod { get; private set; } // dzc::b(bq8, bq8)
+
+        // Core types
+        private Type _c5xType;
+        private Type _b0bType;
+        private Type _audType;
+        private Type _j7Type;
+        private Type _bn5Type;
+        private Type _c0sType;
+        private Type _bm6Type;
+        private Type _pdType;
+        private Type _aqsType;
+        private Type _c96Type;
+        private Type _c2nType;
+        private Type _d8oType;
+        private Type _vector3Type;
+        private Type _azmType;
+        private Type _ax8Type;
+        private Type _ad7Type;
+        private Type _atrType;
+        private Type _d55Type;
+        private Type _dzcType;
+        private Type _eopType; // HealPlayer dialog script
+        private Type _d5uType; // HealCharacter dialog script
+
+        // Services & World
+        private MethodInfo _getGameServiceMethod;      // bpo::GetService<cnk>()
+        private MethodInfo _getPlayfieldServiceMethod; // bpo::GetService<d6j>()
+        private MethodInfo _getWorldStateMethod;       // cnk::aqu() -> cyt
+        private MethodInfo _getCurrentZoneMethod;      // cnk::aqw() -> c1a
+        private MethodInfo _worldGetZoneRefMethod;     // cyt::c() -> c2w
+        private MethodInfo _zoneRefGetNameMethod;      // c2w::b() -> string
+        private MethodInfo _worldGetPropsMethod;       // cyt::r() -> PropertyCollection
+        private MethodInfo _worldGetPlayerCharMethod;  // cyt::v() -> au2
+        private MethodInfo _playerCharGetEntityMethod; // au2::b() -> b0b
+
+        // PropertyCollection
+        private MethodInfo _propsGetItemMethod;
+        private MethodInfo _propsSetItemMethod;
+        private MethodInfo _propsHasPropMethod;
+        private MethodInfo _propsRemovePropMethod;
+
+        // Zone / Area / Waypoint / Blueprint / Placement
+        private MethodInfo _zoneGetAreasMethod;        // c1a::j() -> List<aud>
+        private MethodInfo _zoneGetAreaByNameMethod;   // c1a::n(string) -> aud
+        private MethodInfo _zoneGetWaypointMethod;     // c1a::g(string) -> csd
+        private MethodInfo _wpGetAreaMethod;           // csd::c() -> aud
+        private MethodInfo _wpGetPosMethod;            // csd::g() -> Vector3
+        private MethodInfo _areaGetEntitiesMethod;     // aud::d() -> List<b0b>
+        private MethodInfo _areaAddEntityMethod;       // aud::a(b0b)
+        private MethodInfo _entityDespawnMethod;       // b0b::an()
+        private MethodInfo _entityGetGuidMethod;       // cae::qe() -> Guid
+        private MethodInfo _entityGetNameMethod;       // cae::y8() -> string
+        private MethodInfo _entitySetNameMethod;       // cae::q(string)
+        private MethodInfo _entityGetPosMethod;        // b0b::acr() -> Vector3
+        private MethodInfo _entitySetPosMethod;        // b0b::acs(Vector3)
+        private MethodInfo _entityGetAreaMethod;       // b0b::ag() -> aud
+        private MethodInfo _entitySetAspectJ7Method;   // b0b::SetAspect<j7>(j7)
+        private MethodInfo _entitySetAspectC0sMethod;  // b0b::SetAspect<c0s>(c0s)
+        private MethodInfo _entityGetAspectAmcMethod;  // b0b::GetAspect<amc>()
+        private MethodInfo _entityGetAspectBm6Method;  // b0b::GetAspect<bm6>()
+        private MethodInfo _entityGetAspectJ7Method;   // b0b::GetAspect<j7>()
+        private MethodInfo _entityGetAspectC0sMethod;  // b0b::GetAspect<c0s>()
+
+        private MethodInfo _playfieldGetBpLibMethod;   // d6j::dv() -> b2e
+        private MethodInfo _bpLibLoadMethod;           // b2e::a(string) -> c5k
+        private MethodInfo _bpInstantiateMethod;       // c5k::a(Guid?, bool) -> b0b
+        private MethodInfo _findFreeTileMethod;        // a0l::a(aud, Vector3, c5x, Nullable<l9>)
+
+        // Vector3
+        private FieldInfo _vec3X;
+        private FieldInfo _vec3Y;
+        private FieldInfo _vec3Z;
+        private ConstructorInfo _vec3Ctor;
+
+        // Character / Stats / Health
+        private FieldInfo _efkNameField;               // efk::d
+        private FieldInfo _efkLevelField;              // efk::f
+        private FieldInfo _efkPassiveField;            // efk::g
+        private MethodInfo _efkSetFactionMethod;       // efk::e(string)
+        private MethodInfo _efkSetHostilityScopeMethod;// efk::a(c2n)
+        private MethodInfo _efkGetFlagsMethod;         // efk::al() -> d8o
+        private MethodInfo _efkSetFlagsMethod;         // efk::d(d8o)
+        private MethodInfo _efkGetCombatStatsMethod;   // efk::a6() -> nw
+        private MethodInfo _efkGetBaseAbilitiesMethod; // efk::get_BaseAbilities() -> bn2
+        private FieldInfo _efkSkillsField;             // efk::o (ech)
+        private MethodInfo _bn2GetListMethod;          // bn2::b() -> List<to>
+        private MethodInfo _echGetListMethod;          // ech::d() -> List<csn>
+        private MethodInfo _statGetBaseMethod;         // Stat<int>::f() -> int
+        private MethodInfo _statSetBaseMethod;         // Stat<int>::a(int)
+        private MethodInfo _statGetModMethod;          // Stat<int>::g() -> int
+        private MethodInfo _statSetModMethod;          // Stat<int>::b(int)
+        private MethodInfo _toGetNameMethod;           // to::d() -> string
+        private MethodInfo _csnGetNameMethod;          // csn::fh() -> string
+        private FieldInfo _nwHealthVarField;           // nw::m (IBoundVariable<float>)
+        private MethodInfo _nwRecalcHealthMethod;      // nw::h()
+        private MethodInfo _bvGetMaxMethod;            // IBoundVariable<float>::zm()
+        private MethodInfo _bvGetCurMethod;            // IBoundVariable<float>::zo()
+        private MethodInfo _bvSetCurMethod;            // IBoundVariable<float>::zp(float)
+
+        // AI / FollowTarget
+        private FieldInfo _bm6BehaviorField;           // bm6::b (el7)
+        private MethodInfo _bm6GetPropsMethod;         // bm6::y6() -> PropertyCollection
+        private MethodInfo _pdGetChildrenMethod;       // pd::g() -> List<c96>
+        private MethodInfo _pdAddChildMethod;          // pd::a(c96)
+        private ConstructorInfo _aqsCtor;              // aqs::.ctor(string)
+        private FieldInfo _c96PriorityField;           // c96::c (float)
+        private MethodInfo _bm6GetEntityMethod;        // Aspect<c5x>::a8()
+
+        // Dialog aspect & DialogModel
+        private ConstructorInfo _bn5Ctor;              // bn5::.ctor(c5x)
+        private MethodInfo _bn5SetDialogNameMethod;    // bn5::b(string)
+        private MethodInfo _bn5SetActorIdMethod;       // bn5::a(string)
+        private MethodInfo _bn5SetFlagBMethod;         // bn5::b(bool)
+        private MethodInfo _bn5SetFlagAMethod;         // bn5::a(bool)
+        private ConstructorInfo _c0sCtor;              // c0s::.ctor(c5x)
+
+        private ConstructorInfo _azmCtor;
+        private MethodInfo _azmGetNameMethod;          // azm::e()
+        private MethodInfo _azmGetRootMethod;          // azm::b() -> d55
+        private MethodInfo _azmSetRootMethod;          // azm::a(d55)
+        private MethodInfo _azmGetActorsMethod;        // azm::a() -> List<ax8>
+        private ConstructorInfo _ax8Ctor;              // ax8::.ctor(string)
+        private ConstructorInfo _ad7Ctor;
+        private MethodInfo _ad7GetResponsesMethod;     // ad7::a() -> Collection<atr>
+        private MethodInfo _ad7GetSpeakerMethod;       // ad7::b() -> ax8
+        private MethodInfo _ad7SetSpeakerMethod;       // ad7::b(ax8)
+        private MethodInfo _ad7GetListenerMethod;      // ad7::c() -> ax8
+        private MethodInfo _ad7SetListenerMethod;      // ad7::a(ax8)
+        private ConstructorInfo _atrCtor;
+        private MethodInfo _atrGetTagMethod;           // atr::c() -> object
+        private MethodInfo _atrSetTagMethod;           // atr::a(object)
+        private MethodInfo _d55GetChildrenMethod;      // d55::k() -> Collection<d55>
+        private MethodInfo _dzcGetTextsMethod;         // dzc::f() -> Dictionary<string,string>
+        private MethodInfo _dzcGetActionsMethod;       // dzc::e() -> Collection<esc>
+
+        private readonly Assembly _gameAsm;
+        private readonly ModLogger _logger;
+
+        public UnderrailCompanionApi(Assembly gameAsm, ModLogger logger)
+        {
+            _gameAsm = gameAsm;
+            _logger = logger;
+            ResolveSymbols();
+        }
+
+        private void ResolveSymbols()
+        {
+            try
+            {
+                const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+                const BindingFlags AnyFlat = Any | BindingFlags.FlattenHierarchy;
+
+                Type bpoType = ReqType("bpo");
+                Type cnkType = ReqType("cnk");
+                Type d6fType = ReqType("d6f");
+                Type d6jType = ReqType("d6j");
+                Type b2eType = ReqType("b2e");
+                Type c5kType = ReqType("c5k");
+                Type cytType = ReqType("cyt");
+                Type c2wType = ReqType("c2w");
+                Type au2Type = ReqType("au2");
+                Type c1aType = ReqType("c1a");
+                Type csdType = ReqType("csd");
+                Type caeType = ReqType("cae");
+                Type amcType = ReqType("amc");
+                Type efkType = ReqType("efk");
+                Type nwType = ReqType("nw");
+                Type bn2Type = ReqType("bn2");
+                Type echType = ReqType("ech");
+                Type toType = ReqType("to");
+                Type csnType = ReqType("csn");
+                Type a0lType = ReqType("a0l");
+                Type dkaType = ReqType("dka");
+                Type propColType = ReqType("Ouroboros.Common.Data.PropertyCollection");
+
+                _c5xType = ReqType("c5x");
+                _b0bType = ReqType("b0b");
+                _audType = ReqType("aud");
+                _j7Type = ReqType("j7");
+                _bn5Type = ReqType("bn5");
+                _c0sType = ReqType("c0s");
+                _bm6Type = ReqType("bm6");
+                _pdType = ReqType("pd");
+                _aqsType = ReqType("aqs");
+                _c96Type = ReqType("c96");
+                _c2nType = ReqType("c2n");
+                _d8oType = ReqType("d8o");
+                _azmType = ReqType("azm");
+                _ax8Type = ReqType("ax8");
+                _ad7Type = ReqType("ad7");
+                _atrType = ReqType("atr");
+                _d55Type = ReqType("d55");
+                _dzcType = ReqType("dzc");
+                _eopType = _gameAsm.GetType("eop", false);
+                _d5uType = _gameAsm.GetType("d5u", false);
+
+                // Hook targets
+                ZoneEnterMethod = d6fType.GetMethod("ars", Any, null, Type.EmptyTypes, null);
+                ZoneExitMethod = d6fType.GetMethod("arr", Any, null, new[] { typeof(bool) }, null);
+                AiCreateBehaviorMethod = _bm6Type.GetMethod("h", Any, null, Type.EmptyTypes, null);
+                foreach (MethodInfo mi in dkaType.GetMethods(Any))
+                {
+                    ParameterInfo[] ps = mi.GetParameters();
+                    if (ps.Length == 10)
+                    {
+                        if (mi.Name == "amu" && ps[0].ParameterType == typeof(string)) StartDialogByNameMethod = mi;
+                        else if (mi.Name == "amv" && ps[0].ParameterType == _azmType) StartDialogByModelMethod = mi;
+                    }
+                }
+                foreach (MethodInfo mi in _dzcType.GetMethods(Any))
+                {
+                    if (mi.Name == "b" && mi.GetParameters().Length == 2 && mi.ReturnType == typeof(void))
+                    {
+                        DialogExecuteActionsMethod = mi;
+                        break;
+                    }
+                }
+
+                // Services
+                MethodInfo genericGetService = null;
+                foreach (MethodInfo mi in bpoType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+                {
+                    if (mi.Name == "GetService" && mi.IsGenericMethodDefinition && mi.GetParameters().Length == 0)
+                    {
+                        genericGetService = mi;
+                        break;
+                    }
+                }
+                _getGameServiceMethod = genericGetService.MakeGenericMethod(cnkType);
+                _getPlayfieldServiceMethod = genericGetService.MakeGenericMethod(d6jType);
+                _getWorldStateMethod = cnkType.GetMethod("aqu", Any, null, Type.EmptyTypes, null);
+                _getCurrentZoneMethod = cnkType.GetMethod("aqw", Any, null, Type.EmptyTypes, null);
+                _worldGetZoneRefMethod = cytType.GetMethod("c", Any, null, Type.EmptyTypes, null);
+                _zoneRefGetNameMethod = c2wType.GetMethod("b", Any, null, Type.EmptyTypes, null);
+                _worldGetPropsMethod = cytType.GetMethod("r", Any, null, Type.EmptyTypes, null);
+                _worldGetPlayerCharMethod = cytType.GetMethod("v", Any, null, Type.EmptyTypes, null);
+                _playerCharGetEntityMethod = au2Type.GetMethod("b", Any, null, Type.EmptyTypes, null);
+
+                // PropertyCollection
+                _propsGetItemMethod = propColType.GetMethod("get_Item", Any, null, new[] { typeof(string) }, null);
+                _propsSetItemMethod = propColType.GetMethod("set_Item", Any, null, new[] { typeof(string), typeof(object) }, null);
+                _propsHasPropMethod = propColType.GetMethod("HasProperty", Any, null, new[] { typeof(string) }, null);
+                _propsRemovePropMethod = propColType.GetMethod("RemoveProperty", Any, null, new[] { typeof(string) }, null);
+
+                // Zone / Area / Entity
+                _zoneGetAreasMethod = c1aType.GetMethod("j", Any, null, Type.EmptyTypes, null);
+                _zoneGetAreaByNameMethod = c1aType.GetMethod("n", Any, null, new[] { typeof(string) }, null);
+                _zoneGetWaypointMethod = c1aType.GetMethod("g", Any, null, new[] { typeof(string) }, null);
+                _wpGetAreaMethod = csdType.GetMethod("c", Any, null, Type.EmptyTypes, null);
+                _wpGetPosMethod = csdType.GetMethod("g", Any, null, Type.EmptyTypes, null);
+                _areaGetEntitiesMethod = _audType.GetMethod("d", Any, null, Type.EmptyTypes, null);
+                _areaAddEntityMethod = _audType.GetMethod("a", Any, null, new[] { _b0bType }, null);
+                _entityDespawnMethod = _b0bType.GetMethod("an", Any, null, Type.EmptyTypes, null);
+                _entityGetGuidMethod = caeType.GetMethod("qe", Any, null, Type.EmptyTypes, null);
+                _entityGetNameMethod = caeType.GetMethod("y8", Any, null, Type.EmptyTypes, null);
+                _entitySetNameMethod = caeType.GetMethod("q", Any, null, new[] { typeof(string) }, null);
+                _entityGetPosMethod = _b0bType.GetMethod("acr", Any, null, Type.EmptyTypes, null);
+                _vector3Type = _entityGetPosMethod.ReturnType;
+                _vec3X = _vector3Type.GetField("X");
+                _vec3Y = _vector3Type.GetField("Y");
+                _vec3Z = _vector3Type.GetField("Z");
+                _vec3Ctor = _vector3Type.GetConstructor(new[] { typeof(float), typeof(float), typeof(float) });
+                _entitySetPosMethod = _b0bType.GetMethod("acs", Any, null, new[] { _vector3Type }, null);
+                _entityGetAreaMethod = _b0bType.GetMethod("ag", Any, null, Type.EmptyTypes, null);
+
+                MethodInfo setAspectGen = null;
+                MethodInfo getAspectGen = null;
+                foreach (MethodInfo mi in _b0bType.GetMethods(Any))
+                {
+                    if (mi.Name == "SetAspect" && mi.IsGenericMethodDefinition && mi.GetParameters().Length == 1) setAspectGen = mi;
+                    if (mi.Name == "GetAspect" && mi.IsGenericMethodDefinition && mi.GetParameters().Length == 0) getAspectGen = mi;
+                }
+                _entitySetAspectJ7Method = setAspectGen.MakeGenericMethod(_j7Type);
+                _entitySetAspectC0sMethod = setAspectGen.MakeGenericMethod(_c0sType);
+                _entityGetAspectAmcMethod = getAspectGen.MakeGenericMethod(amcType);
+                _entityGetAspectBm6Method = getAspectGen.MakeGenericMethod(_bm6Type);
+                _entityGetAspectJ7Method = getAspectGen.MakeGenericMethod(_j7Type);
+                _entityGetAspectC0sMethod = getAspectGen.MakeGenericMethod(_c0sType);
+
+                // Blueprint & tile placement
+                _playfieldGetBpLibMethod = d6jType.GetMethod("dv", Any, null, Type.EmptyTypes, null);
+                _bpLibLoadMethod = b2eType.GetMethod("a", Any, null, new[] { typeof(string) }, null);
+                _bpInstantiateMethod = c5kType.GetMethod("a", Any, null, new[] { typeof(Guid?), typeof(bool) }, null);
+                foreach (MethodInfo mi in a0lType.GetMethods(Any))
+                {
+                    if (mi.Name == "a" && mi.ReturnType == _vector3Type)
+                    {
+                        ParameterInfo[] ps = mi.GetParameters();
+                        if (ps.Length == 4 && ps[0].ParameterType == _audType && ps[1].ParameterType == _vector3Type && ps[2].ParameterType == _c5xType)
+                        {
+                            _findFreeTileMethod = mi;
+                            break;
+                        }
+                    }
+                }
+
+                // Character / Stats / Health
+                _efkNameField = efkType.GetField("d", Any);
+                _efkLevelField = efkType.GetField("f", Any);
+                _efkPassiveField = efkType.GetField("g", Any);
+                _efkSetFactionMethod = efkType.GetMethod("e", Any, null, new[] { typeof(string) }, null);
+                _efkSetHostilityScopeMethod = efkType.GetMethod("a", Any, null, new[] { _c2nType }, null);
+                _efkGetFlagsMethod = efkType.GetMethod("al", Any, null, Type.EmptyTypes, null);
+                _efkSetFlagsMethod = efkType.GetMethod("d", Any, null, new[] { _d8oType }, null);
+                _efkGetCombatStatsMethod = efkType.GetMethod("a6", Any, null, Type.EmptyTypes, null);
+                _efkGetBaseAbilitiesMethod = efkType.GetMethod("get_BaseAbilities", Any, null, Type.EmptyTypes, null);
+                _efkSkillsField = efkType.GetField("o", Any);
+                _bn2GetListMethod = bn2Type.GetMethod("b", Any, null, Type.EmptyTypes, null);
+                _echGetListMethod = echType.GetMethod("d", Any, null, Type.EmptyTypes, null);
+                _toGetNameMethod = toType.GetMethod("d", Any, null, Type.EmptyTypes, null);
+                _csnGetNameMethod = csnType.GetMethod("fh", Any, null, Type.EmptyTypes, null);
+
+                Type statIntType = toType.BaseType;
+                _statGetBaseMethod = statIntType.GetMethod("f", Any, null, Type.EmptyTypes, null);
+                _statSetBaseMethod = statIntType.GetMethod("a", Any, null, new[] { typeof(int) }, null);
+                _statGetModMethod = statIntType.GetMethod("g", Any, null, Type.EmptyTypes, null);
+                _statSetModMethod = statIntType.GetMethod("b", Any, null, new[] { typeof(int) }, null);
+
+                _nwHealthVarField = nwType.GetField("m", Any);
+                _nwRecalcHealthMethod = nwType.GetMethod("h", Any, null, Type.EmptyTypes, null);
+                Type bvFloatType = _nwHealthVarField.FieldType;
+                _bvGetMaxMethod = bvFloatType.GetMethod("zm", Any, null, Type.EmptyTypes, null);
+                _bvGetCurMethod = bvFloatType.GetMethod("zo", Any, null, Type.EmptyTypes, null);
+                _bvSetCurMethod = bvFloatType.GetMethod("zp", Any, null, new[] { typeof(float) }, null);
+
+                // AI / FollowTarget
+                _bm6BehaviorField = _bm6Type.GetField("b", Any);
+                _bm6GetPropsMethod = _bm6Type.GetMethod("y6", Any, null, Type.EmptyTypes, null);
+                _bm6GetEntityMethod = _bm6Type.GetMethod("a8", AnyFlat, null, Type.EmptyTypes, null);
+                _pdGetChildrenMethod = _pdType.GetMethod("g", Any, null, Type.EmptyTypes, null);
+                _pdAddChildMethod = _pdType.GetMethod("a", Any, null, new[] { _c96Type }, null);
+                _aqsCtor = _aqsType.GetConstructor(Any, null, new[] { typeof(string) }, null);
+                _c96PriorityField = _c96Type.GetField("c", Any);
+
+                // Dialog aspect & DialogModel
+                _bn5Ctor = _bn5Type.GetConstructor(Any, null, new[] { _c5xType }, null);
+                _bn5SetDialogNameMethod = _bn5Type.GetMethod("b", Any, null, new[] { typeof(string) }, null);
+                _bn5SetActorIdMethod = _bn5Type.GetMethod("a", Any, null, new[] { typeof(string) }, null);
+                _bn5SetFlagBMethod = _bn5Type.GetMethod("b", Any, null, new[] { typeof(bool) }, null);
+                _bn5SetFlagAMethod = _bn5Type.GetMethod("a", Any, null, new[] { typeof(bool) }, null);
+                _c0sCtor = _c0sType.GetConstructor(Any, null, new[] { _c5xType }, null);
+
+                _azmCtor = _azmType.GetConstructor(Any, null, Type.EmptyTypes, null);
+                _azmGetNameMethod = _azmType.GetMethod("e", Any, null, Type.EmptyTypes, null);
+                _azmGetRootMethod = _azmType.GetMethod("b", Any, null, Type.EmptyTypes, null);
+                _azmSetRootMethod = _azmType.GetMethod("a", Any, null, new[] { _d55Type }, null);
+                _azmGetActorsMethod = _azmType.GetMethod("a", Any, null, Type.EmptyTypes, null);
+                _ax8Ctor = _ax8Type.GetConstructor(Any, null, new[] { typeof(string) }, null);
+                _ad7Ctor = _ad7Type.GetConstructor(Any, null, Type.EmptyTypes, null);
+                _ad7GetResponsesMethod = _ad7Type.GetMethod("a", Any, null, Type.EmptyTypes, null);
+                _ad7GetSpeakerMethod = _ad7Type.GetMethod("b", Any, null, Type.EmptyTypes, null);
+                _ad7SetSpeakerMethod = _ad7Type.GetMethod("b", Any, null, new[] { _ax8Type }, null);
+                _ad7GetListenerMethod = _ad7Type.GetMethod("c", Any, null, Type.EmptyTypes, null);
+                _ad7SetListenerMethod = _ad7Type.GetMethod("a", Any, null, new[] { _ax8Type }, null);
+                _atrCtor = _atrType.GetConstructor(Any, null, Type.EmptyTypes, null);
+                _atrGetTagMethod = _atrType.GetMethod("c", Any, null, Type.EmptyTypes, null);
+                _atrSetTagMethod = _atrType.GetMethod("a", Any, null, new[] { typeof(object) }, null);
+                _d55GetChildrenMethod = _d55Type.GetMethod("k", Any, null, Type.EmptyTypes, null);
+                _dzcGetTextsMethod = _dzcType.GetMethod("f", Any, null, Type.EmptyTypes, null);
+                _dzcGetActionsMethod = _dzcType.GetMethod("e", Any, null, Type.EmptyTypes, null);
+
+                Require("ZoneEnterMethod", ZoneEnterMethod);
+                Require("ZoneExitMethod", ZoneExitMethod);
+                Require("AiCreateBehaviorMethod", AiCreateBehaviorMethod);
+                Require("StartDialogByNameMethod", StartDialogByNameMethod);
+                Require("StartDialogByModelMethod", StartDialogByModelMethod);
+                Require("DialogExecuteActionsMethod", DialogExecuteActionsMethod);
+                Require("_findFreeTileMethod", _findFreeTileMethod);
+                Require("_aqsCtor", _aqsCtor);
+                Require("_bn5Ctor", _bn5Ctor);
+
+                IsInitialized = true;
+                _logger.Info("UnderrailCompanionApi initialized successfully.");
+            }
+            catch (Exception ex)
+            {
+                IsInitialized = false;
+                _logger.Error("Failed to initialize UnderrailCompanionApi.", ex);
+            }
+        }
+
+        private Type ReqType(string name)
+        {
+            Type t = _gameAsm.GetType(name, false);
+            if (t == null) throw new TypeLoadException("Type not found in underrail.exe: " + name);
+            return t;
+        }
+
+        private static void Require(string name, object val)
+        {
+            if (val == null) throw new MissingMemberException("Required companion API symbol not found: " + name);
+        }
+
+        // --- World & Save-Persistent Property Helpers ---
+
+        public object GetWorldState()
+        {
+            object svc = _getGameServiceMethod.Invoke(null, null);
+            return svc != null ? _getWorldStateMethod.Invoke(svc, null) : null;
+        }
+
+        public object GetCurrentZone()
+        {
+            object svc = _getGameServiceMethod.Invoke(null, null);
+            return svc != null ? _getCurrentZoneMethod.Invoke(svc, null) : null;
+        }
+
+        public string GetCurrentZoneName()
+        {
+            object world = GetWorldState();
+            if (world == null) return null;
+            object zoneRef = _worldGetZoneRefMethod.Invoke(world, null);
+            return zoneRef != null ? _zoneRefGetNameMethod.Invoke(zoneRef, null) as string : null;
+        }
+
+        public object GetGlobalProperties()
+        {
+            object world = GetWorldState();
+            return world != null ? _worldGetPropsMethod.Invoke(world, null) : null;
+        }
+
+        public object GetProperty(object propCollection, string key)
+        {
+            if (propCollection == null || string.IsNullOrEmpty(key)) return null;
+            if (!(bool)_propsHasPropMethod.Invoke(propCollection, new object[] { key })) return null;
+            return _propsGetItemMethod.Invoke(propCollection, new object[] { key });
+        }
+
+        public void SetProperty(object propCollection, string key, object value)
+        {
+            if (propCollection == null || string.IsNullOrEmpty(key)) return;
+            _propsSetItemMethod.Invoke(propCollection, new object[] { key, value });
+        }
+
+        public void RemoveProperty(object propCollection, string key)
+        {
+            if (propCollection == null || string.IsNullOrEmpty(key)) return;
+            _propsRemovePropMethod.Invoke(propCollection, new object[] { key });
+        }
+
+        public bool GetGlobalBool(string key, bool defaultValue = false)
+        {
+            object val = GetProperty(GetGlobalProperties(), key);
+            return val is bool ? (bool)val : defaultValue;
+        }
+
+        public void SetGlobalBool(string key, bool value)
+        {
+            SetProperty(GetGlobalProperties(), key, value);
+        }
+
+        public string GetGlobalString(string key, string defaultValue = null)
+        {
+            object val = GetProperty(GetGlobalProperties(), key);
+            return val as string ?? defaultValue;
+        }
+
+        public void SetGlobalString(string key, string value)
+        {
+            SetProperty(GetGlobalProperties(), key, value ?? string.Empty);
+        }
+
+        public float GetGlobalFloat(string key, float defaultValue = 0f)
+        {
+            object val = GetProperty(GetGlobalProperties(), key);
+            if (val is float) return (float)val;
+            if (val is double) return (float)(double)val;
+            if (val is int) return (int)val;
+            return defaultValue;
+        }
+
+        public void SetGlobalFloat(string key, float value)
+        {
+            SetProperty(GetGlobalProperties(), key, value);
+        }
+
+        // --- Player & Entity Helpers ---
+
+        public object GetPlayerEntity()
+        {
+            object world = GetWorldState();
+            if (world == null) return null;
+            object playerChar = _worldGetPlayerCharMethod.Invoke(world, null);
+            return playerChar != null ? _playerCharGetEntityMethod.Invoke(playerChar, null) : null;
+        }
+
+        public int GetPlayerLevel()
+        {
+            object world = GetWorldState();
+            if (world == null) return 1;
+            object playerChar = _worldGetPlayerCharMethod.Invoke(world, null);
+            if (playerChar == null) return 1;
+            int lvl = (int)_efkLevelField.GetValue(playerChar);
+            return lvl < 1 ? 1 : lvl;
+        }
+
+        public Guid GetEntityGuid(object entity)
+        {
+            if (entity == null) return Guid.Empty;
+            return (Guid)_entityGetGuidMethod.Invoke(entity, null);
+        }
+
+        public string GetEntityName(object entity)
+        {
+            if (entity == null) return null;
+            return _entityGetNameMethod.Invoke(entity, null) as string;
+        }
+
+        public void SetEntityName(object entity, string name)
+        {
+            if (entity == null || string.IsNullOrEmpty(name)) return;
+            _entitySetNameMethod.Invoke(entity, new object[] { name });
+        }
+
+        public object GetEntityArea(object entity)
+        {
+            return entity != null ? _entityGetAreaMethod.Invoke(entity, null) : null;
+        }
+
+        public object GetEntityPosition(object entity)
+        {
+            return entity != null ? _entityGetPosMethod.Invoke(entity, null) : null;
+        }
+
+        public void ReadVector3(object vec3, out float x, out float y, out float z)
+        {
+            x = (float)_vec3X.GetValue(vec3);
+            y = (float)_vec3Y.GetValue(vec3);
+            z = (float)_vec3Z.GetValue(vec3);
+        }
+
+        public object CreateVector3(float x, float y, float z)
+        {
+            return _vec3Ctor.Invoke(new object[] { x, y, z });
+        }
+
+        public object GetAmcAspect(object entity)
+        {
+            return entity != null ? _entityGetAspectAmcMethod.Invoke(entity, null) : null;
+        }
+
+        public object GetAiAspect(object entity)
+        {
+            return entity != null ? _entityGetAspectBm6Method.Invoke(entity, null) : null;
+        }
+
+        public object GetAiProperties(object bm6)
+        {
+            return bm6 != null ? _bm6GetPropsMethod.Invoke(bm6, null) : null;
+        }
+
+        public object GetEntityFromAi(object bm6)
+        {
+            return bm6 != null ? _bm6GetEntityMethod.Invoke(bm6, null) : null;
+        }
+
+        public bool FindWaypoint(object zone, string waypointName, out object area, out object position)
+        {
+            area = null;
+            position = null;
+            if (zone == null || string.IsNullOrEmpty(waypointName)) return false;
+            object wp = _zoneGetWaypointMethod.Invoke(zone, new object[] { waypointName });
+            if (wp == null) return false;
+            area = _wpGetAreaMethod.Invoke(wp, null);
+            position = _wpGetPosMethod.Invoke(wp, null);
+            return area != null && position != null;
+        }
+
+        public object FindAreaByName(object zone, string areaName)
+        {
+            if (zone == null || string.IsNullOrEmpty(areaName)) return null;
+            return _zoneGetAreaByNameMethod.Invoke(zone, new object[] { areaName });
+        }
+
+        public List<object> FindEntitiesByGuid(object zone, Guid guid)
+        {
+            var matches = new List<object>();
+            if (zone == null || guid == Guid.Empty) return matches;
+            IEnumerable areas = _zoneGetAreasMethod.Invoke(zone, null) as IEnumerable;
+            if (areas == null) return matches;
+
+            foreach (object area in areas)
+            {
+                IEnumerable ents = _areaGetEntitiesMethod.Invoke(area, null) as IEnumerable;
+                if (ents == null) continue;
+                var snapshot = new List<object>();
+                foreach (object e in ents) snapshot.Add(e);
+                foreach (object e in snapshot)
+                {
+                    if (GetEntityGuid(e) == guid)
+                    {
+                        matches.Add(e);
+                    }
+                }
+            }
+            return matches;
+        }
+
+        public object InstantiateBlueprint(string blueprintPath, Guid entityGuid)
+        {
+            object pfSvc = _getPlayfieldServiceMethod.Invoke(null, null);
+            if (pfSvc == null) return null;
+            object bpLib = _playfieldGetBpLibMethod.Invoke(pfSvc, null);
+            if (bpLib == null) return null;
+            object bp = _bpLibLoadMethod.Invoke(bpLib, new object[] { blueprintPath });
+            if (bp == null) return null;
+            return _bpInstantiateMethod.Invoke(bp, new object[] { (Guid?)entityGuid, true });
+        }
+
+        public object FindNearestFreeTile(object area, object desiredPos, object entity)
+        {
+            if (area == null || desiredPos == null || entity == null) return desiredPos;
+            try
+            {
+                return _findFreeTileMethod.Invoke(null, new object[] { area, desiredPos, entity, null });
+            }
+            catch
+            {
+                return desiredPos;
+            }
+        }
+
+        public void PlaceEntityInArea(object area, object entity, object desiredPos)
+        {
+            if (area == null || entity == null || desiredPos == null) return;
+            object freePos = FindNearestFreeTile(area, desiredPos, entity);
+            _entitySetPosMethod.Invoke(entity, new object[] { freePos });
+            _areaAddEntityMethod.Invoke(area, new object[] { entity });
+        }
+
+        public void DespawnEntity(object entity)
+        {
+            if (entity == null) return;
+            _entityDespawnMethod.Invoke(entity, null);
+        }
+
+        // --- Character Customization, Scaling, AI, & Aspects ---
+
+        public void SetCharacterName(object efk, string name)
+        {
+            if (efk == null || string.IsNullOrEmpty(name)) return;
+            _efkNameField.SetValue(efk, name);
+        }
+
+        public int GetCharacterLevel(object efk)
+        {
+            if (efk == null) return 1;
+            return (int)_efkLevelField.GetValue(efk);
+        }
+
+        public void SetCharacterFaction(object efk, string factionId, int hostilityScope)
+        {
+            if (efk == null || string.IsNullOrEmpty(factionId)) return;
+            _efkSetFactionMethod.Invoke(efk, new object[] { factionId });
+            object scopeEnum = Enum.ToObject(_c2nType, hostilityScope);
+            _efkSetHostilityScopeMethod.Invoke(efk, new object[] { scopeEnum });
+        }
+
+        public void SetCharacterFlag(object efk, long flagBits, bool enabled)
+        {
+            if (efk == null) return;
+            long current = Convert.ToInt64(_efkGetFlagsMethod.Invoke(efk, null));
+            long next = enabled ? (current | flagBits) : (current & ~flagBits);
+            _efkSetFlagsMethod.Invoke(efk, new object[] { Enum.ToObject(_d8oType, next) });
+        }
+
+        public void SetCharacterPassive(object efk, bool passive)
+        {
+            if (efk == null) return;
+            _efkPassiveField.SetValue(efk, passive);
+        }
+
+        public void GetHealth(object efk, out float currentHp, out float maxHp)
+        {
+            currentHp = 0f;
+            maxHp = 1f;
+            if (efk == null) return;
+            object nw = _efkGetCombatStatsMethod.Invoke(efk, null);
+            if (nw == null) return;
+            object bv = _nwHealthVarField.GetValue(nw);
+            if (bv == null) return;
+            currentHp = (float)_bvGetCurMethod.Invoke(bv, null);
+            maxHp = (float)_bvGetMaxMethod.Invoke(bv, null);
+        }
+
+        public void HealCharacterFull(object efk)
+        {
+            if (efk == null) return;
+            object nw = _efkGetCombatStatsMethod.Invoke(efk, null);
+            if (nw == null) return;
+            object bv = _nwHealthVarField.GetValue(nw);
+            if (bv == null) return;
+            float maxHp = (float)_bvGetMaxMethod.Invoke(bv, null);
+            if (maxHp > 0f)
+            {
+                _bvSetCurMethod.Invoke(bv, new object[] { maxHp });
+            }
+        }
+
+        public void SetHealthRatio(object efk, float ratio)
+        {
+            if (efk == null) return;
+            if (ratio < 0.05f) ratio = 0.05f;
+            if (ratio > 1f) ratio = 1f;
+            object nw = _efkGetCombatStatsMethod.Invoke(efk, null);
+            if (nw == null) return;
+            object bv = _nwHealthVarField.GetValue(nw);
+            if (bv == null) return;
+            float maxHp = (float)_bvGetMaxMethod.Invoke(bv, null);
+            if (maxHp > 0f)
+            {
+                float targetHp = (float)Math.Max(1.0, Math.Round(maxHp * ratio));
+                _bvSetCurMethod.Invoke(bv, new object[] { targetHp });
+            }
+        }
+
+        /// <summary>
+        /// Scales a freshly instantiated dog character from its base level up to targetLevel
+        /// using Underrail's native stats, skills, and health recalculation.
+        /// </summary>
+        public void ScaleCharacterToLevel(object efk, int targetLevel, float hpRatioToRestore)
+        {
+            if (efk == null) return;
+            if (targetLevel < 1) targetLevel = 1;
+
+            int baseLevel = (int)_efkLevelField.GetValue(efk);
+            if (baseLevel < 1) baseLevel = 1;
+            int delta = targetLevel - baseLevel;
+
+            if (delta > 0)
+            {
+                _efkLevelField.SetValue(efk, targetLevel);
+
+                // Scale core physical abilities modestly (+1 every 3 levels)
+                int abilityBonus = delta / 3;
+                if (abilityBonus > 0)
+                {
+                    object abilities = _efkGetBaseAbilitiesMethod.Invoke(efk, null);
+                    IEnumerable abList = abilities != null ? _bn2GetListMethod.Invoke(abilities, null) as IEnumerable : null;
+                    if (abList != null)
+                    {
+                        foreach (object ab in abList)
+                        {
+                            string abName = _toGetNameMethod.Invoke(ab, null) as string ?? string.Empty;
+                            if (abName.Equals("Strength", StringComparison.OrdinalIgnoreCase) ||
+                                abName.Equals("Dexterity", StringComparison.OrdinalIgnoreCase) ||
+                                abName.Equals("Agility", StringComparison.OrdinalIgnoreCase) ||
+                                abName.Equals("Constitution", StringComparison.OrdinalIgnoreCase) ||
+                                abName.Equals("Perception", StringComparison.OrdinalIgnoreCase))
+                            {
+                                int curBase = (int)_statGetBaseMethod.Invoke(ab, null);
+                                int curMod = (int)_statGetModMethod.Invoke(ab, null);
+                                _statSetBaseMethod.Invoke(ab, new object[] { curBase + abilityBonus });
+                                _statSetModMethod.Invoke(ab, new object[] { curMod + abilityBonus });
+                            }
+                        }
+                    }
+                }
+
+                // Scale combat skills (+5 per level, matching Underrail's skill cap progression)
+                int skillBonus = delta * 5;
+                object skills = _efkSkillsField.GetValue(efk);
+                IEnumerable skList = skills != null ? _echGetListMethod.Invoke(skills, null) as IEnumerable : null;
+                if (skList != null)
+                {
+                    foreach (object sk in skList)
+                    {
+                        string skName = _csnGetNameMethod.Invoke(sk, null) as string ?? string.Empty;
+                        if (skName.Equals("Melee", StringComparison.OrdinalIgnoreCase) ||
+                            skName.Equals("Dodge", StringComparison.OrdinalIgnoreCase) ||
+                            skName.Equals("Evasion", StringComparison.OrdinalIgnoreCase) ||
+                            skName.Equals("Stealth", StringComparison.OrdinalIgnoreCase))
+                        {
+                            int curBase = (int)_statGetBaseMethod.Invoke(sk, null);
+                            int curMod = (int)_statGetModMethod.Invoke(sk, null);
+                            _statSetBaseMethod.Invoke(sk, new object[] { curBase + skillBonus });
+                            _statSetModMethod.Invoke(sk, new object[] { curMod + skillBonus });
+                        }
+                    }
+                }
+
+                object nw = _efkGetCombatStatsMethod.Invoke(efk, null);
+                if (nw != null)
+                {
+                    _nwRecalcHealthMethod.Invoke(nw, null);
+                }
+            }
+
+            SetHealthRatio(efk, hpRatioToRestore);
+        }
+
+        public void AttachDialogAspect(object entity, string dialogModelName, string actorId)
+        {
+            if (entity == null) return;
+            object existing = _entityGetAspectJ7Method.Invoke(entity, null);
+            object bn5 = (existing != null && _bn5Type.IsInstanceOfType(existing))
+                ? existing
+                : _bn5Ctor.Invoke(new object[] { entity });
+
+            _bn5SetDialogNameMethod.Invoke(bn5, new object[] { dialogModelName });
+            _bn5SetActorIdMethod.Invoke(bn5, new object[] { actorId });
+            _bn5SetFlagBMethod.Invoke(bn5, new object[] { false });
+            _bn5SetFlagAMethod.Invoke(bn5, new object[] { false });
+
+            if (!ReferenceEquals(existing, bn5))
+            {
+                _entitySetAspectJ7Method.Invoke(entity, new object[] { bn5 });
+            }
+        }
+
+        public void EnsureSpeechAspect(object entity)
+        {
+            if (entity == null) return;
+            object existing = _entityGetAspectC0sMethod.Invoke(entity, null);
+            if (existing == null)
+            {
+                object speech = _c0sCtor.Invoke(new object[] { entity });
+                _entitySetAspectC0sMethod.Invoke(entity, new object[] { speech });
+            }
+        }
+
+        /// <summary>
+        /// Injects Heavy Duty's native FollowTarget (aqs) behavior node into any creature's AI tree (pd).
+        /// </summary>
+        public bool InjectFollowTargetBehavior(object bm6, float priority = 0.52f)
+        {
+            if (bm6 == null) return false;
+            object behavior = _bm6BehaviorField.GetValue(bm6);
+            if (behavior == null || !_pdType.IsInstanceOfType(behavior)) return false;
+
+            IEnumerable children = _pdGetChildrenMethod.Invoke(behavior, null) as IEnumerable;
+            if (children != null)
+            {
+                foreach (object node in children)
+                {
+                    if (_aqsType.IsInstanceOfType(node))
+                    {
+                        return true; // Already injected
+                    }
+                }
+            }
+
+            object followNode = _aqsCtor.Invoke(new object[] { "FollowTarget" });
+            _c96PriorityField.SetValue(followNode, priority);
+            _pdAddChildMethod.Invoke(behavior, new object[] { followNode });
+            return true;
+        }
+
+        // --- Native In-Memory DialogModel (azm) Helpers ---
+
+        public object CreateDialogModel(out object playerActor, out object npcActor, string npcActorId)
+        {
+            object dialog = _azmCtor.Invoke(null);
+            playerActor = _ax8Ctor.Invoke(new object[] { "player" });
+            npcActor = _ax8Ctor.Invoke(new object[] { npcActorId });
+            IList actors = (IList)_azmGetActorsMethod.Invoke(dialog, null);
+            actors.Add(playerActor);
+            actors.Add(npcActor);
+            return dialog;
+        }
+
+        public void SetDialogRoot(object dialog, object rootNode)
+        {
+            _azmSetRootMethod.Invoke(dialog, new object[] { rootNode });
+        }
+
+        public object GetDialogRoot(object dialog)
+        {
+            return dialog != null ? _azmGetRootMethod.Invoke(dialog, null) : null;
+        }
+
+        public string GetDialogName(object dialog)
+        {
+            return dialog != null ? _azmGetNameMethod.Invoke(dialog, null) as string : null;
+        }
+
+        public object CreateDialogNode(string englishText, object speakerActor, object listenerActor)
+        {
+            object node = _ad7Ctor.Invoke(null);
+            IDictionary texts = (IDictionary)_dzcGetTextsMethod.Invoke(node, null);
+            texts["English"] = englishText;
+            if (speakerActor != null) _ad7SetSpeakerMethod.Invoke(node, new object[] { speakerActor });
+            if (listenerActor != null) _ad7SetListenerMethod.Invoke(node, new object[] { listenerActor });
+            return node;
+        }
+
+        public object AddResponseChoice(object parentAd7, string englishText, object tag, object nextNode)
+        {
+            object choice = _atrCtor.Invoke(null);
+            IDictionary texts = (IDictionary)_dzcGetTextsMethod.Invoke(choice, null);
+            texts["English"] = englishText;
+            if (tag != null) _atrSetTagMethod.Invoke(choice, new object[] { tag });
+            if (nextNode != null)
+            {
+                IList children = (IList)_d55GetChildrenMethod.Invoke(choice, null);
+                children.Add(nextNode);
+            }
+            IList responses = (IList)_ad7GetResponsesMethod.Invoke(parentAd7, null);
+            responses.Add(choice);
+            return choice;
+        }
+
+        public bool IsDialogNode(object node) { return node != null && _ad7Type.IsInstanceOfType(node); }
+        public bool IsResponseChoice(object node) { return node != null && _atrType.IsInstanceOfType(node); }
+
+        public object GetChoiceTag(object atr)
+        {
+            return (atr != null && _atrType.IsInstanceOfType(atr)) ? _atrGetTagMethod.Invoke(atr, null) : null;
+        }
+
+        public IList GetNodeResponses(object ad7)
+        {
+            return (ad7 != null && _ad7Type.IsInstanceOfType(ad7)) ? _ad7GetResponsesMethod.Invoke(ad7, null) as IList : null;
+        }
+
+        public IList GetNodeChildren(object d55)
+        {
+            return (d55 != null && _d55Type.IsInstanceOfType(d55)) ? _d55GetChildrenMethod.Invoke(d55, null) as IList : null;
+        }
+
+        public object GetNodeSpeaker(object ad7)
+        {
+            return (ad7 != null && _ad7Type.IsInstanceOfType(ad7)) ? _ad7GetSpeakerMethod.Invoke(ad7, null) : null;
+        }
+
+        public object GetNodeListener(object ad7)
+        {
+            return (ad7 != null && _ad7Type.IsInstanceOfType(ad7)) ? _ad7GetListenerMethod.Invoke(ad7, null) : null;
+        }
+
+        public string GetNodeEnglishText(object dzc)
+        {
+            if (dzc == null || !_dzcType.IsInstanceOfType(dzc)) return null;
+            IDictionary texts = _dzcGetTextsMethod.Invoke(dzc, null) as IDictionary;
+            if (texts != null && texts.Contains("English"))
+            {
+                return texts["English"] as string;
+            }
+            return null;
+        }
+
+        public bool NodeHasHealAction(object dzc)
+        {
+            if (dzc == null || !_dzcType.IsInstanceOfType(dzc)) return false;
+            IEnumerable actions = _dzcGetActionsMethod.Invoke(dzc, null) as IEnumerable;
+            if (actions == null) return false;
+            foreach (object act in actions)
+            {
+                if (act == null) continue;
+                if ((_eopType != null && _eopType.IsInstanceOfType(act)) ||
+                    (_d5uType != null && _d5uType.IsInstanceOfType(act)))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+}
