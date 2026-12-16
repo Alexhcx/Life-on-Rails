@@ -1,0 +1,32 @@
+# Build outputs
+dist/
+bin/
+obj/
+
+# Logs and runtime files
+*.log
+logs/
+
+# Agent and IDE metadata (never commit to mod repo)
+AGENTS.md
+GEMINI.md
+.agents/
+.agent/
+_agents/
+_agent/
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+
+# Game binaries / accidental copies
+underrail.exe
+steam_api.dll
+steam_appid.txt
+GalaxyCSharp.dll
+SteamHelper.dll
+csfml-*.dll
+sfmlnet-*.dll
+libsndfile-1.dll
+openal32.dll
