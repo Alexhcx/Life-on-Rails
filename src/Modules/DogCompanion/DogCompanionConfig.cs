@@ -132,91 +132,99 @@ namespace DogCompanion
         public int BaseLevel { get; set; }
 
         /// <summary>
-        /// Combat skill points (Melee, Dodge, Evasion, Stealth) gained per level above BaseLevel.
+        /// Base health before Constitution bonus and player-style per-level health scaling (default 50; vanilla player is 30).
+        /// Formula: (BaseHealth + CON * 4 + Level * (4 + 1.2 * CON)) * PlayerDifficultyHealthModifier * HealthMultiplier.
+        /// Set to -1 to fall back to Underrail's vanilla NPC creature health formula.
         /// </summary>
         [DataMember(Order = 7)]
+        public int BaseHealth { get; set; }
+
+        /// <summary>
+        /// Combat skill points (Melee, Dodge, Evasion, Stealth) gained per level above BaseLevel.
+        /// </summary>
+        [DataMember(Order = 8)]
         public int SkillPointsPerLevel { get; set; }
 
         /// <summary>
         /// Adds +1 to physical abilities (STR, DEX, AGI, CON, PER) every N levels above BaseLevel (0 = disabled).
         /// </summary>
-        [DataMember(Order = 8)]
+        [DataMember(Order = 9)]
         public int AbilityPointEveryNLevels { get; set; }
 
         /// <summary>
         /// Multiplier applied to the dog's recalculated MaxHP (default 1.0).
         /// </summary>
-        [DataMember(Order = 9)]
+        [DataMember(Order = 10)]
         public float HealthMultiplier { get; set; }
 
         /// <summary>
         /// Optional overrides for the dog's Level-1 base abilities (-1 keeps the vanilla blueprint value).
         /// </summary>
-        [DataMember(Order = 10)]
+        [DataMember(Order = 11)]
         public DogBaseAbilitiesConfig BaseAbilities { get; set; }
 
         /// <summary>
         /// Optional overrides for the dog's Level-1 base skills (-1 keeps the vanilla blueprint value).
         /// </summary>
-        [DataMember(Order = 11)]
+        [DataMember(Order = 12)]
         public DogBaseSkillsConfig BaseSkills { get; set; }
 
         /// <summary>
         /// When true, restores the dog to full HP on zone transitions. Default is false so doctors remain meaningful.
         /// </summary>
-        [DataMember(Order = 12)]
+        [DataMember(Order = 13)]
         public bool HealOnZoneTransition { get; set; }
 
         /// <summary>
         /// When true, posts status notifications to Underrail's in-game combat log.
         /// </summary>
-        [DataMember(Order = 13)]
+        [DataMember(Order = 14)]
         public bool ShowCombatLogMessages { get; set; }
 
         /// <summary>
         /// Dialogue option injected into doctors when the dog is injured or downed.
         /// </summary>
-        [DataMember(Order = 14)]
+        [DataMember(Order = 15)]
         public string DoctorHealDialogLine { get; set; }
 
         /// <summary>
         /// When true, the dog automatically enters and exits native Stealth Mode when the player toggles stealth
         /// (using the dog's own Stealth skill, without inheriting the player's Stealth skill).
         /// </summary>
-        [DataMember(Order = 15)]
+        [DataMember(Order = 16)]
         public bool MatchPlayerStealth { get; set; }
 
         /// <summary>
         /// When true, triggers Panic Mode when the dog drops to or below PanicHealthPercent HP in combat,
         /// applying Underrail's native Fear status so the dog flees from danger.
         /// </summary>
-        [DataMember(Order = 16)]
+        [DataMember(Order = 17)]
         public bool EnablePanicMode { get; set; }
 
         /// <summary>
         /// HP percentage threshold (1 to 99) at which Panic Mode triggers during combat (default 25%).
         /// </summary>
-        [DataMember(Order = 17)]
+        [DataMember(Order = 18)]
         public int PanicHealthPercent { get; set; }
 
         /// <summary>
         /// Number of combat turns the Fear status lasts when Panic Mode triggers (default 2).
         /// </summary>
-        [DataMember(Order = 18)]
+        [DataMember(Order = 19)]
         public int PanicFearDurationTurns { get; set; }
 
         /// <summary>
         /// Configurable keyboard key (XNA Keys name, e.g. "K", "J", "U", "F6") that works only in combat
         /// to recall the dog back beside the player and keep him close (leave empty to disable).
         /// </summary>
-        [DataMember(Order = 19)]
+        [DataMember(Order = 20)]
         public string RetreatHotkey { get; set; }
 
         /// <summary>
         /// Overhead line spoken by the player when triggering the combat retreat hotkey.
         /// Use {0} for the dog's name (default: "Get back, {0}!"). Leave empty to disable the overhead comment.
         /// </summary>
-        [DataMember(Order = 20)]
+        [DataMember(Order = 21)]
         public string RetreatPlayerBark { get; set; }
 
         public DogCompanionConfig()
@@ -244,6 +252,7 @@ namespace DogCompanion
             FollowDistance = 2.5f;
             ScaleWithPlayerLevel = true;
             BaseLevel = 1;
+            BaseHealth = 50;
             SkillPointsPerLevel = 5;
             AbilityPointEveryNLevels = 4;
             HealthMultiplier = 1.0f;
@@ -263,6 +272,7 @@ namespace DogCompanion
         public void EnsureNestedDefaults()
         {
             if (BaseLevel < 1) BaseLevel = 1;
+            if (BaseHealth == 0) BaseHealth = 50;
             if (SkillPointsPerLevel < 0) SkillPointsPerLevel = 0;
             if (AbilityPointEveryNLevels < 0) AbilityPointEveryNLevels = 0;
             if (HealthMultiplier <= 0f) HealthMultiplier = 1.0f;
