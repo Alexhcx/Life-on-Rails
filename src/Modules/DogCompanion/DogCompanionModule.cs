@@ -9,7 +9,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.2.0"; } }
+        public string Version { get { return "1.3.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -58,10 +58,15 @@ namespace DogCompanion
         private static DogCompanionConfig _config;
         private static CompanionStatsSnapshot _blueprintBaseline;
 
-        // Cached runtime state for zero-overhead AI tick stealth synchronization
+        // Cached runtime state for zero-overhead AI tick stealth synchronization & combat survival
         private static object _activeDogAi;
         private static bool _dogFollowing;
         private static bool? _lastSyncedPlayerStealth;
+        private static bool _dogPanickedThisCombat;
+        private static bool _dogRetreatActive;
+        private static bool _retreatMoveIssuedThisTurn;
+
+        private const float RetreatStayDistanceTiles = 2.2f;
 
         public void Initialize(ModContext context)
         {
@@ -106,6 +111,41 @@ namespace DogCompanion
                     postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnAiUpdateTickPostfix"));
             }
 
+            if (comp.HasCombatRetreatApi && comp.AiCombatUpdateMethod != null)
+            {
+                context.Harmony.Patch(
+                    comp.AiCombatUpdateMethod,
+                    prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnAiCombatUpdatePrefix"));
+            }
+
+            if (comp.HasHotkeyApi && comp.PlayfieldKeyDownMethod != null)
+            {
+                context.Harmony.Patch(
+                    comp.PlayfieldKeyDownMethod,
+                    postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnPlayfieldKeyDownPostfix"));
+            }
+
+            if (comp.HasFearApi && api.Xp != null && api.Xp.TakeDamageMethod != null)
+            {
+                context.Harmony.Patch(
+                    api.Xp.TakeDamageMethod,
+                    postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnTakeDamagePostfix"));
+            }
+
+            if (api.StartCombatMethod != null)
+            {
+                context.Harmony.Patch(
+                    api.StartCombatMethod,
+                    postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnCombatStateResetPostfix"));
+            }
+
+            if (api.EndCombatMethod != null)
+            {
+                context.Harmony.Patch(
+                    api.EndCombatMethod,
+                    postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnCombatStateResetPostfix"));
+            }
+
             if (comp.DogSitOrBarkCondMethod != null)
             {
                 context.Harmony.Patch(
@@ -144,8 +184,9 @@ namespace DogCompanion
                 postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnDialogActionPostfix"));
 
             context.Logger.Info(string.Format(
-                "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}, BaseLevel={4}, BaseSkillMultiplier={5:0.00}, MatchPlayerStealth={6}",
-                _config.DogName, _config.BlueprintPath, _config.FollowDistance, _config.ScaleWithPlayerLevel, _config.BaseLevel, _config.BaseSkillMultiplier, _config.MatchPlayerStealth));
+                "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}, BaseLevel={4}, MatchPlayerStealth={5}, PanicMode={6} (<={7}% HP, {8}t), RetreatHotkey='{9}'",
+                _config.DogName, _config.BlueprintPath, _config.FollowDistance, _config.ScaleWithPlayerLevel, _config.BaseLevel,
+                _config.MatchPlayerStealth, _config.EnablePanicMode, _config.PanicHealthPercent, _config.PanicFearDurationTurns, _config.RetreatHotkey));
         }
 
         public void Unload()
@@ -488,6 +529,9 @@ namespace DogCompanion
             _activeDogAi = bm6;
             _dogFollowing = recruited && following;
             _lastSyncedPlayerStealth = null;
+            _dogPanickedThisCombat = false;
+            _dogRetreatActive = false;
+            _retreatMoveIssuedThisTurn = false;
 
             return dog;
         }
@@ -627,6 +671,244 @@ namespace DogCompanion
             catch (Exception ex)
             {
                 _context.Logger.Error("Error in OnAiUpdateTickPostfix (stealth sync).", ex);
+            }
+        }
+
+        // --- Combat Survival Hooks (Panic Mode & Retreat Hotkey) ---
+
+        private static void OnCombatStateResetPostfix()
+        {
+            _dogPanickedThisCombat = false;
+            _dogRetreatActive = false;
+            _retreatMoveIssuedThisTurn = false;
+        }
+
+        private static void OnTakeDamagePostfix(object __instance)
+        {
+            if (_context == null || _config == null || !_config.EnablePanicMode || __instance == null) return;
+            if (_dogPanickedThisCombat) return;
+
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+                if (!comp.HasFearApi || !api.IsInCombat()) return;
+
+                object damagedChar = api.Xp != null ? api.Xp.GetCharacterFromCombatStats(__instance) : null;
+                if (damagedChar == null) return;
+
+                if (!comp.GetGlobalBool(KeyRecruited, false)) return;
+
+                object dog = FindDogInCurrentZone(comp);
+                if (dog == null) return;
+
+                object dogAmc = comp.GetAmcAspect(dog);
+                object dogEfk = api.GetCharacterFromAspect(dogAmc);
+                if (!ReferenceEquals(dogEfk, damagedChar)) return;
+
+                if (api.IsCharacterDead(dogEfk) || comp.IsCharacterFeared(dogEfk)) return;
+
+                float curHp, maxHp;
+                comp.GetHealth(dogEfk, out curHp, out maxHp);
+                if (curHp <= 0f || maxHp <= 0f) return;
+
+                float hpPercent = (curHp / maxHp) * 100f;
+                if (hpPercent > _config.PanicHealthPercent) return;
+
+                if (comp.ApplyFearStatus(dogEfk, _config.PanicFearDurationTurns, null))
+                {
+                    _dogPanickedThisCombat = true;
+                    api.SpeakOverhead(dogAmc, "*yelps in fear!*", true);
+                    _context.Logger.Info(string.Format(
+                        "Panic Mode triggered on '{0}' at {1:0}/{2:0} HP ({3:0.0}% <= {4}%): applied Fear for {5} turn(s).",
+                        _config.DogName, curHp, maxHp, hpPercent, _config.PanicHealthPercent, _config.PanicFearDurationTurns));
+
+                    if (_config.ShowCombatLogMessages)
+                    {
+                        api.PostCombatLog(
+                            string.Format("{0} panicked at low health and is fleeing in fear for {1} turn(s)!",
+                                _config.DogName, _config.PanicFearDurationTurns),
+                            255, 190, 90);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnTakeDamagePostfix (Panic Mode).", ex);
+            }
+        }
+
+        private static void OnPlayfieldKeyDownPostfix(object __instance, object __1)
+        {
+            if (_context == null || _config == null || __1 == null) return;
+            if (string.IsNullOrEmpty(_config.RetreatHotkey)) return;
+
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+                if (!comp.HasHotkeyApi || !api.IsInCombat()) return;
+                if (comp.IsHotkeyInputBlocked(__instance)) return;
+
+                string keyName;
+                bool hasModifiers;
+                if (!comp.TryReadKeyEvent(__1, out keyName, out hasModifiers) || hasModifiers) return;
+                if (!string.Equals(keyName, _config.RetreatHotkey.Trim(), StringComparison.OrdinalIgnoreCase)) return;
+
+                if (!comp.GetGlobalBool(KeyRecruited, false) || !comp.GetGlobalBool(KeyFollowing, false)) return;
+
+                object dog = FindDogInCurrentZone(comp);
+                if (dog == null) return;
+
+                object dogAmc = comp.GetAmcAspect(dog);
+                object dogEfk = api.GetCharacterFromAspect(dogAmc);
+                if (dogEfk == null || api.IsCharacterDead(dogEfk)) return;
+
+                _dogRetreatActive = !_dogRetreatActive;
+                _retreatMoveIssuedThisTurn = false;
+
+                if (_dogRetreatActive)
+                {
+                    if (!string.IsNullOrEmpty(_config.RetreatPlayerBark))
+                    {
+                        string bark;
+                        try
+                        {
+                            bark = string.Format(_config.RetreatPlayerBark, _config.DogName);
+                        }
+                        catch
+                        {
+                            bark = _config.RetreatPlayerBark;
+                        }
+
+                        object player = comp.GetPlayerEntity();
+                        if (player != null)
+                        {
+                            comp.EnsureSpeechAspect(player);
+                            object playerAmc = comp.GetAmcAspect(player);
+                            if (playerAmc != null)
+                            {
+                                api.SpeakOverhead(playerAmc, bark, true);
+                            }
+                        }
+                    }
+
+                    _context.Logger.Info(string.Format(
+                        "Combat retreat hotkey '{0}' activated: '{1}' will fall back and stay near the player.",
+                        _config.RetreatHotkey, _config.DogName));
+
+                    if (_config.ShowCombatLogMessages)
+                    {
+                        api.PostCombatLog(
+                            string.Format("{0} is falling back to stay close to you! (Press {1} again to resume attacking.)",
+                                _config.DogName, _config.RetreatHotkey),
+                            180, 220, 255);
+                    }
+                }
+                else
+                {
+                    api.SpeakOverhead(dogAmc, "Grrr!", true);
+                    _context.Logger.Info(string.Format(
+                        "Combat retreat hotkey '{0}' deactivated: '{1}' resumed attacking.",
+                        _config.RetreatHotkey, _config.DogName));
+
+                    if (_config.ShowCombatLogMessages)
+                    {
+                        api.PostCombatLog(
+                            string.Format("{0} resumed attacking!", _config.DogName),
+                            180, 220, 255);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnPlayfieldKeyDownPostfix (combat retreat hotkey).", ex);
+            }
+        }
+
+        private static bool OnAiCombatUpdatePrefix(object __instance)
+        {
+            if (_context == null || _config == null || !_dogRetreatActive) return true;
+            if (_activeDogAi == null || !ReferenceEquals(__instance, _activeDogAi)) return true;
+
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+                if (!comp.HasCombatRetreatApi) return true;
+
+                object dog = comp.GetEntityFromAi(__instance);
+                if (dog == null || comp.GetEntityGuid(dog) != DogEntityGuid)
+                {
+                    _activeDogAi = null;
+                    return true;
+                }
+
+                object dogAmc = comp.GetAmcAspect(dog);
+                object dogEfk = api.GetCharacterFromAspect(dogAmc);
+                if (dogEfk == null || api.IsCharacterDead(dogEfk)) return true;
+
+                // If Feared (e.g. Panic Mode) or stunned/incapacitated, let native combat AI handle it.
+                if (comp.IsCharacterFeared(dogEfk) || comp.IsCharacterIncapacitated(dogEfk))
+                {
+                    return true;
+                }
+
+                object combatant;
+                if (!comp.IsCharactersActiveCombatTurn(dogEfk, out combatant))
+                {
+                    _retreatMoveIssuedThisTurn = false;
+                    return true;
+                }
+
+                if (comp.IsEntityExecutingAction(dog))
+                {
+                    return false;
+                }
+
+                if (_retreatMoveIssuedThisTurn)
+                {
+                    comp.EndCombatTurn(combatant);
+                    _retreatMoveIssuedThisTurn = false;
+                    return false;
+                }
+
+                object player = comp.GetPlayerEntity();
+                object playerArea = comp.GetEntityArea(player);
+                object dogArea = comp.GetEntityArea(dog);
+                object playerPos = comp.GetEntityPosition(player);
+                object dogPos = comp.GetEntityPosition(dog);
+
+                if (player == null || playerArea == null || !ReferenceEquals(playerArea, dogArea) ||
+                    playerPos == null || dogPos == null)
+                {
+                    comp.EndCombatTurn(combatant);
+                    return false;
+                }
+
+                float px, py, pz, dx, dy, dz;
+                comp.ReadVector3(playerPos, out px, out py, out pz);
+                comp.ReadVector3(dogPos, out dx, out dy, out dz);
+                float dist = (float)Math.Sqrt((px - dx) * (px - dx) + (py - dy) * (py - dy));
+
+                if (dist > RetreatStayDistanceTiles)
+                {
+                    if (comp.TryIssueCombatMoveNear(dog, playerArea, playerPos))
+                    {
+                        _retreatMoveIssuedThisTurn = true;
+                        return false;
+                    }
+                }
+
+                // Already close to player (or cannot move further): hold position and end turn cleanly.
+                comp.EndCombatTurn(combatant);
+                _retreatMoveIssuedThisTurn = false;
+                return false;
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnAiCombatUpdatePrefix (combat retreat).", ex);
+                return true;
             }
         }
 

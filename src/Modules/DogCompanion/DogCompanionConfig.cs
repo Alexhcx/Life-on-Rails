@@ -192,6 +192,39 @@ namespace DogCompanion
         [DataMember(Order = 16)]
         public bool MatchPlayerStealth { get; set; }
 
+        /// <summary>
+        /// When true, triggers Panic Mode when the dog drops to or below PanicHealthPercent HP in combat,
+        /// applying Underrail's native Fear status so the dog flees from danger.
+        /// </summary>
+        [DataMember(Order = 17)]
+        public bool EnablePanicMode { get; set; }
+
+        /// <summary>
+        /// HP percentage threshold (1 to 99) at which Panic Mode triggers during combat (default 25%).
+        /// </summary>
+        [DataMember(Order = 18)]
+        public int PanicHealthPercent { get; set; }
+
+        /// <summary>
+        /// Number of combat turns the Fear status lasts when Panic Mode triggers (default 2).
+        /// </summary>
+        [DataMember(Order = 19)]
+        public int PanicFearDurationTurns { get; set; }
+
+        /// <summary>
+        /// Configurable keyboard key (XNA Keys name, e.g. "K", "J", "U", "F6") that works only in combat
+        /// to recall the dog back beside the player and keep him close (leave empty to disable).
+        /// </summary>
+        [DataMember(Order = 20)]
+        public string RetreatHotkey { get; set; }
+
+        /// <summary>
+        /// Overhead line spoken by the player when triggering the combat retreat hotkey.
+        /// Use {0} for the dog's name (default: "Get back, {0}!"). Leave empty to disable the overhead comment.
+        /// </summary>
+        [DataMember(Order = 21)]
+        public string RetreatPlayerBark { get; set; }
+
         public DogCompanionConfig()
         {
             ApplyDefaults();
@@ -227,6 +260,11 @@ namespace DogCompanion
             ShowCombatLogMessages = true;
             DoctorHealDialogLine = "My dog is hurt! Can you heal him?";
             MatchPlayerStealth = true;
+            EnablePanicMode = true;
+            PanicHealthPercent = 25;
+            PanicFearDurationTurns = 2;
+            RetreatHotkey = "K";
+            RetreatPlayerBark = "Get back, {0}!";
         }
 
         public void EnsureNestedDefaults()
@@ -236,6 +274,11 @@ namespace DogCompanion
             if (SkillPointsPerLevel < 0) SkillPointsPerLevel = 0;
             if (AbilityPointEveryNLevels < 0) AbilityPointEveryNLevels = 0;
             if (HealthMultiplier <= 0f) HealthMultiplier = 1.0f;
+            if (PanicHealthPercent < 1) PanicHealthPercent = 1;
+            if (PanicHealthPercent > 99) PanicHealthPercent = 99;
+            if (PanicFearDurationTurns < 1) PanicFearDurationTurns = 1;
+            if (RetreatHotkey == null) RetreatHotkey = "K";
+            if (RetreatPlayerBark == null) RetreatPlayerBark = "Get back, {0}!";
             if (BaseAbilities == null) BaseAbilities = new DogBaseAbilitiesConfig();
             if (BaseSkills == null) BaseSkills = new DogBaseSkillsConfig();
         }
