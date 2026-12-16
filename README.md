@@ -146,7 +146,7 @@ Adds a recruitable dog companion right outside your quarters at the start of the
 - **Panic Mode & Combat Retreat Hotkey**:
   - **Panic Mode**: When the dog drops to or below `PanicHealthPercent` HP (`25%` by default) during combat, he automatically receives Underrail's native **Fear** status for `PanicFearDurationTurns` (`2` turns by default) and flees from danger (triggers once per combat).
   - **Combat Retreat Hotkey**: Press `RetreatHotkey` (default `K`, works only in combat) to make the player shout `"Get back, <DogName>!"` overhead and order the dog to retreat to your side and stay close instead of charging enemies (press again to resume attacking; resets automatically when combat ends).
-- **Level-1 Baseline, Configurable Stats & Player-Style Health Scaling**: Starts at **Level 1** with configurable **`BaseHealth`** (`30` by default, matching the player's base health and using Underrail's native player Constitution bonus and per-level health formula), curated default companion abilities (`STR 7, DEX 8, AGI 10, CON 6, PER 3, WIL 3, INT 3`), and base skills (`Melee 15, Dodge 20, Evasion 20, Stealth 15`). When added to an existing save (or as you level up), automatically scales up to match the player's level. Base health, base abilities, base skills, HP multiplier, and per-level growth are all customizable in `config.json`.
+- **Level-1 Baseline, Configurable Stats & Player-Style Health Scaling**: Starts at **Level 1** with configurable **`BaseHealth`** (`30` by default, matching the player's base health and using Underrail's native player Constitution bonus and per-level health formula), curated default companion abilities (`STR 7, DEX 8, AGI 10, CON 6, PER 3, WIL 3, INT 3`), and base skills (`Melee 5, Dodge 10, Evasion 10, Stealth 8`). When added to an existing save (or as you level up), automatically scales up to match the player's level. Base health, base abilities, base skills, HP multiplier, and per-level growth are all customizable in `config.json`.
 - **Non-Permanent Death & Universal Doctor Revival**: If your dog falls in combat, he stays downed until you talk to **any doctor** in the game (e.g., Dr. Pasquale at SGS, Dr. Mordre, Dr. Oliver, Formedicator, etc.) and select `"My dog is hurt! Can you heal him?"` to revive and respawn him at full health beside you (also works to heal an injured dog).
 
 Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config.json`):
@@ -181,10 +181,10 @@ Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config
     "Intelligence": 3
   },
   "BaseSkills": {
-    "Melee": 15,
-    "Dodge": 20,
-    "Evasion": 20,
-    "Stealth": 15
+    "Melee": 5,
+    "Dodge": 10,
+    "Evasion": 10,
+    "Stealth": 8
   },
   "HealOnZoneTransition": false,
   "ShowCombatLogMessages": true,

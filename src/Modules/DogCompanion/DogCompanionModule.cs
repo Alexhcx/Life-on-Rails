@@ -10,7 +10,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.8.0"; } }
+        public string Version { get { return "1.8.1"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
