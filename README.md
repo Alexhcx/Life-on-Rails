@@ -33,18 +33,25 @@ Launch the game with mods enabled using:
 
 ## Compatibility with BepInEx & Third-Party Plugins (e.g. White Grey's Flippy Switchy)
 
-`UnderrailModLoader.exe` automatically supports running alongside **BepInEx (.NET Framework Launcher)** and BepInEx plugins such as **White Grey's Flippy Switchy Underrail Plugin**, without bundling any third-party files:
+`UnderrailModLoader.exe` automatically supports running alongside **BepInEx (.NET Framework Launcher)** and BepInEx plugins such as **White Grey's Flippy Switchy Underrail Plugin**, without bundling any third-party files.
 
-1. Install White Grey's Flippy Switchy (and its BepInEx files) into your Underrail folder as instructed by its author (`BepInEx.NET.Framework.Launcher.exe`, `BepInEx/`, etc.).
-2. Install this mod framework using `.\install.ps1` (it never touches or overwrites anything in `BepInEx/`).
-3. Launch the game via **`UnderrailModLoader.exe`** (instead of launching `BepInEx.NET.Framework.Launcher.exe` directly).
+You can install BepInEx in either of two layouts:
 
-When `UnderrailModLoader.exe` detects `BepInEx.NET.Framework.Launcher.exe` and `BepInEx/core/0Harmony.dll` in the game directory, it automatically:
+1. **Organized inside `UnderrailMods/Modules/` (Recommended — keeps the game root clean):**
+   - Create a subfolder such as `UnderrailMods/Modules/FlippySwitchy/` and place `BepInEx.NET.Framework.Launcher.exe` and the `BepInEx/` directory inside it (no loose BepInEx/Harmony/Mono DLLs needed in the Underrail root folder).
+   - `UnderrailModLoader.exe` automatically redirects `BepInEx.Paths` (`config/`, `plugins/`, `patchers/`, `core/`, `cache/`, and `LogOutput.log`) to that subfolder while keeping `GameRootPath` pointed at the Underrail root directory.
+2. **Legacy root layout:**
+   - Extract BepInEx directly into the Underrail root folder (`BepInEx.NET.Framework.Launcher.exe`, `BepInEx/`, etc.) as instructed by its author.
+
+Then install this mod framework using `.\install.ps1` and always launch the game via **`UnderrailModLoader.exe`**.
+
+When `UnderrailModLoader.exe` detects a BepInEx installation (`BepInEx.NET.Framework.Launcher.exe` + `BepInEx/core/0Harmony.dll`), it automatically:
 - Shares BepInEx's single `0Harmony.dll` (HarmonyX) instance across both BepInEx plugins and all `UnderrailMods` modules (preventing dual-Harmony detour conflicts).
+- Allocates the BepInEx console window when `[Logging.Console] Enabled = true` in `BepInEx/config/BepInEx.cfg`.
 - Chains into BepInEx's preloader and plugin chainloader so `FlippySwitchy` and other BepInEx plugins initialize normally.
 - Loads all enabled `UnderrailMods` modules (`AlliesFriendlyFire`, `DogCompanion`, `KillXpThreshold`) onto the same `underrail.exe` assembly right before the game starts.
 
-> Pass `--no-bepinex` to `UnderrailModLoader.exe` if you ever want to temporarily bypass BepInEx and launch only `UnderrailMods`.
+> To disable BepInEx without deleting its files, set `"EnableBepInEx": false` in `UnderrailMods/modules.json` (or pass `--no-bepinex` to `UnderrailModLoader.exe`).
 
 ---
 
@@ -55,6 +62,7 @@ On first launch, the loader creates `UnderrailMods/modules.json`:
 ```json
 {
   "AutoDiscoverNewModules": true,
+  "EnableBepInEx": true,
   "Modules": [
     {
       "Id": "AlliesFriendlyFire",
@@ -75,8 +83,9 @@ On first launch, the loader creates `UnderrailMods/modules.json`:
 }
 ```
 
-- Set `"Enabled": false` to disable any module without deleting its DLL.
-- New module DLLs placed under `UnderrailMods/Modules/<ModuleName>/` are auto-discovered when `AutoDiscoverNewModules` is `true`.
+- Set `"EnableBepInEx": false` to disable BepInEx / third-party BepInEx plugins and run `UnderrailMods` in standalone mode without deleting any files.
+- Set `"Enabled": false` on any module entry to disable that module without deleting its DLL.
+- New module DLLs placed under `UnderrailMods/Modules/<ModuleName>/` are auto-discovered when `AutoDiscoverNewModules` is `true` (BepInEx folders placed in `UnderrailMods/Modules/` are automatically ignored during framework module scanning).
 
 ---
 
