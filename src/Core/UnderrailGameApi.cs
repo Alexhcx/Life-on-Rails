@@ -28,6 +28,7 @@ namespace UnderrailModFramework
         public bool IsInitialized { get; private set; }
         public string PlayerFactionId { get; private set; }
         public UnderrailCompanionApi Companion { get; private set; }
+        public UnderrailXpApi Xp { get; private set; }
 
         // Hook targets exposed to modules
         public MethodInfo RegisterHostilityMethod { get; private set; }  // awq::a(amc, amc, bool, bool, object, bool, bool, bool, bool)
@@ -82,6 +83,7 @@ namespace UnderrailModFramework
 
             ResolveSymbols();
             Companion = new UnderrailCompanionApi(gameAssembly, logger.CreateScoped("CompanionApi"));
+            Xp = new UnderrailXpApi(gameAssembly, logger.CreateScoped("XpApi"));
         }
 
         private void ResolveSymbols()
