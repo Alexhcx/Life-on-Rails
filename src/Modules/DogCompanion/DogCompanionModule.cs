@@ -10,7 +10,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.6.1"; } }
+        public string Version { get { return "1.6.2"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -75,6 +75,12 @@ namespace DogCompanion
         private static float _lastGauntletReceptionX;
         private static float _lastGauntletReceptionY;
         private static float _lastGauntletReceptionZ;
+
+        // Cached active doctor conversation state for live ad7::a response injection
+        private static bool _activeDoctorOfferHeal;
+        private static bool _activeDoctorDogDowned;
+        private static readonly HashSet<object> _injectedDoctorReplyNodes = new HashSet<object>();
+        private static readonly HashSet<object> _injectedDoctorHubNodes = new HashSet<object>();
 
         private const float RetreatStayDistanceTiles = 2.2f;
 
@@ -228,6 +234,13 @@ namespace DogCompanion
             context.Harmony.Patch(
                 comp.DialogExecuteActionsMethod,
                 postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnDialogActionPostfix"));
+
+            if (comp.DialogNodeGetResponsesMethod != null)
+            {
+                context.Harmony.Patch(
+                    comp.DialogNodeGetResponsesMethod,
+                    prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnDialogNodeGetResponsesPrefix"));
+            }
 
             context.Logger.Info(string.Format(
                 "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}, BaseLevel={4}, BaseHealth={5}, MatchPlayerStealth={6}, PanicMode={7} (<={8}% HP, {9}t), RetreatHotkey='{10}'",
@@ -1460,8 +1473,17 @@ namespace DogCompanion
                 // Never treat our own dog dialogue as a doctor
                 if (__2 != null && comp.GetEntityGuid(__2) == DogEntityGuid)
                 {
+                    _activeDoctorOfferHeal = false;
+                    _activeDoctorDogDowned = false;
                     return;
                 }
+
+                // Clear state from any previous conversation before preparing the new one
+                DogCompanionDialogBuilder.RemoveInjectedDoctorChoices(comp, _injectedDoctorHubNodes);
+                _injectedDoctorHubNodes.Clear();
+                _injectedDoctorReplyNodes.Clear();
+                _activeDoctorOfferHeal = false;
+                _activeDoctorDogDowned = false;
 
                 bool recruited = comp.GetGlobalBool(KeyRecruited, false);
                 bool downed = comp.GetGlobalBool(KeyDowned, false);
@@ -1499,7 +1521,22 @@ namespace DogCompanion
                 }
 
                 bool shouldOffer = recruited && (downed || injured);
-                if (DogCompanionDialogBuilder.TryPrepareDoctorDialog(comp, _config, __0, __2, shouldOffer, downed))
+                bool isDoctor;
+                bool injectedUpfront = DogCompanionDialogBuilder.TryPrepareDoctorDialog(
+                    comp, _config, __0, __2, shouldOffer, downed, out isDoctor,
+                    _injectedDoctorReplyNodes, _injectedDoctorHubNodes);
+
+                if (isDoctor && shouldOffer)
+                {
+                    _activeDoctorOfferHeal = true;
+                    _activeDoctorDogDowned = downed;
+                    string dlgName = comp.GetDialogName(__0) ?? string.Empty;
+                    string npcName = __2 != null ? (comp.GetEntityName(__2) ?? string.Empty) : string.Empty;
+                    _context.Logger.Info(string.Format(
+                        "Prepared doctor revival/healing dialogue for '{0}' (dialog='{1}', downed={2}, upfrontHubs={3}).",
+                        npcName, dlgName, downed, _injectedDoctorHubNodes.Count));
+                }
+                else if (injectedUpfront)
                 {
                     _context.Logger.Info("Injected dog healing/revival dialogue option into doctor conversation.");
                 }
@@ -1507,6 +1544,25 @@ namespace DogCompanion
             catch (Exception ex)
             {
                 _context.Logger.Error("Error in OnStartDialogByModelPrefix.", ex);
+            }
+        }
+
+        private static void OnDialogNodeGetResponsesPrefix(object __instance)
+        {
+            if (_context == null || _config == null || !_activeDoctorOfferHeal || __instance == null) return;
+            try
+            {
+                UnderrailCompanionApi comp = _context.GameApi.Companion;
+                if (DogCompanionDialogBuilder.TryInjectChoiceIntoDoctorNode(
+                    comp, _config, __instance, _activeDoctorDogDowned,
+                    _injectedDoctorReplyNodes, _injectedDoctorHubNodes))
+                {
+                    _context.Logger.Info("Injected dog healing/revival option live into displayed doctor dialogue node.");
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnDialogNodeGetResponsesPrefix.", ex);
             }
         }
 
@@ -1710,6 +1766,11 @@ namespace DogCompanion
 
         private static void HandleDoctorHealOrRevive(UnderrailGameApi api, UnderrailCompanionApi comp)
         {
+            _activeDoctorOfferHeal = false;
+            _activeDoctorDogDowned = false;
+            DogCompanionDialogBuilder.RemoveInjectedDoctorChoices(comp, _injectedDoctorHubNodes);
+            _injectedDoctorHubNodes.Clear();
+
             bool wasDowned = comp.GetGlobalBool(KeyDowned, false);
             comp.SetGlobalBool(KeyDowned, false);
             comp.SetGlobalFloat(KeyHpRatio, 1.0f);
