@@ -17,6 +17,7 @@ namespace UnderrailModFramework
         // Harmony hook target methods
         public MethodInfo ZoneEnterMethod { get; private set; }            // d6f::ars()
         public MethodInfo ZoneExitMethod { get; private set; }             // d6f::arr(bool)
+        public MethodInfo LoadGameMethod { get; private set; }             // d6f::ari(string, bool)
         public MethodInfo AiCreateBehaviorMethod { get; private set; }     // bm6::h()
         public MethodInfo StartDialogByNameMethod { get; private set; }    // dka::amu(...)
         public MethodInfo StartDialogByModelMethod { get; private set; }   // dka::amv(...)
@@ -66,6 +67,8 @@ namespace UnderrailModFramework
         private MethodInfo _zoneGetAreasMethod;        // c1a::j() -> List<aud>
         private MethodInfo _zoneGetAreaByNameMethod;   // c1a::n(string) -> aud
         private MethodInfo _zoneGetWaypointMethod;     // c1a::g(string) -> csd
+        private MethodInfo _zoneGetWaypointsMethod;    // c1a::q() -> ReadOnlyCollection<csd>
+        private MethodInfo _wpGetNameMethod;           // csd::y8() -> string
         private MethodInfo _wpGetAreaMethod;           // csd::c() -> aud
         private MethodInfo _wpGetPosMethod;            // csd::g() -> Vector3
         private MethodInfo _areaGetEntitiesMethod;     // aud::d() -> List<b0b>
@@ -220,6 +223,7 @@ namespace UnderrailModFramework
                 // Hook targets
                 ZoneEnterMethod = d6fType.GetMethod("ars", Any, null, Type.EmptyTypes, null);
                 ZoneExitMethod = d6fType.GetMethod("arr", Any, null, new[] { typeof(bool) }, null);
+                LoadGameMethod = d6fType.GetMethod("ari", Any, null, new[] { typeof(string), typeof(bool) }, null);
                 AiCreateBehaviorMethod = _bm6Type.GetMethod("h", Any, null, Type.EmptyTypes, null);
                 foreach (MethodInfo mi in dkaType.GetMethods(Any))
                 {
@@ -269,6 +273,8 @@ namespace UnderrailModFramework
                 _zoneGetAreasMethod = c1aType.GetMethod("j", Any, null, Type.EmptyTypes, null);
                 _zoneGetAreaByNameMethod = c1aType.GetMethod("n", Any, null, new[] { typeof(string) }, null);
                 _zoneGetWaypointMethod = c1aType.GetMethod("g", Any, null, new[] { typeof(string) }, null);
+                _zoneGetWaypointsMethod = c1aType.GetMethod("q", Any, null, Type.EmptyTypes, null);
+                _wpGetNameMethod = csdType.GetMethod("y8", AnyFlat, null, Type.EmptyTypes, null);
                 _wpGetAreaMethod = csdType.GetMethod("c", Any, null, Type.EmptyTypes, null);
                 _wpGetPosMethod = csdType.GetMethod("g", Any, null, Type.EmptyTypes, null);
                 _areaGetEntitiesMethod = _audType.GetMethod("d", Any, null, Type.EmptyTypes, null);
@@ -384,6 +390,7 @@ namespace UnderrailModFramework
 
                 Require("ZoneEnterMethod", ZoneEnterMethod);
                 Require("ZoneExitMethod", ZoneExitMethod);
+                Require("LoadGameMethod", LoadGameMethod);
                 Require("AiCreateBehaviorMethod", AiCreateBehaviorMethod);
                 Require("StartDialogByNameMethod", StartDialogByNameMethod);
                 Require("StartDialogByModelMethod", StartDialogByModelMethod);
@@ -431,9 +438,14 @@ namespace UnderrailModFramework
         public string GetCurrentZoneName()
         {
             object world = GetWorldState();
-            if (world == null) return null;
-            object zoneRef = _worldGetZoneRefMethod.Invoke(world, null);
-            return zoneRef != null ? _zoneRefGetNameMethod.Invoke(zoneRef, null) as string : null;
+            if (world != null)
+            {
+                object zoneRef = _worldGetZoneRefMethod.Invoke(world, null);
+                string refName = zoneRef != null ? _zoneRefGetNameMethod.Invoke(zoneRef, null) as string : null;
+                if (!string.IsNullOrEmpty(refName)) return refName;
+            }
+            object zone = GetCurrentZone();
+            return zone != null ? GetEntityName(zone) : null;
         }
 
         public object GetGlobalProperties()
@@ -583,10 +595,76 @@ namespace UnderrailModFramework
             position = null;
             if (zone == null || string.IsNullOrEmpty(waypointName)) return false;
             object wp = _zoneGetWaypointMethod.Invoke(zone, new object[] { waypointName });
+            if (wp == null && _zoneGetWaypointsMethod != null && _wpGetNameMethod != null)
+            {
+                IEnumerable wps = _zoneGetWaypointsMethod.Invoke(zone, null) as IEnumerable;
+                if (wps != null)
+                {
+                    foreach (object candidate in wps)
+                    {
+                        string name = _wpGetNameMethod.Invoke(candidate, null) as string;
+                        if (string.Equals(name, waypointName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            wp = candidate;
+                            break;
+                        }
+                    }
+                }
+            }
             if (wp == null) return false;
             area = _wpGetAreaMethod.Invoke(wp, null);
             position = _wpGetPosMethod.Invoke(wp, null);
             return area != null && position != null;
+        }
+
+        public List<string> ListWaypointNames(object zone)
+        {
+            var names = new List<string>();
+            if (zone == null || _zoneGetWaypointsMethod == null || _wpGetNameMethod == null) return names;
+            IEnumerable wps = _zoneGetWaypointsMethod.Invoke(zone, null) as IEnumerable;
+            if (wps == null) return names;
+            foreach (object wp in wps)
+            {
+                string n = _wpGetNameMethod.Invoke(wp, null) as string;
+                if (!string.IsNullOrEmpty(n)) names.Add(n);
+            }
+            return names;
+        }
+
+        public object FindNearestDoorPosition(object area, object fromPos, float maxDistance)
+        {
+            if (area == null || fromPos == null) return null;
+            IEnumerable ents = _areaGetEntitiesMethod.Invoke(area, null) as IEnumerable;
+            if (ents == null) return null;
+
+            float fx, fy, fz;
+            ReadVector3(fromPos, out fx, out fy, out fz);
+
+            object bestPos = null;
+            float bestDistSq = maxDistance * maxDistance;
+
+            foreach (object e in ents)
+            {
+                if (e == null) continue;
+                string name = GetEntityName(e);
+                if (string.IsNullOrEmpty(name) || name.IndexOf("door", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    continue;
+                }
+                object pos = GetEntityPosition(e);
+                if (pos == null) continue;
+                float ex, ey, ez;
+                ReadVector3(pos, out ex, out ey, out ez);
+                float dx = ex - fx;
+                float dy = ey - fy;
+                float distSq = dx * dx + dy * dy;
+                if (distSq > 0.25f && distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    bestPos = pos;
+                }
+            }
+            return bestPos;
         }
 
         public object FindAreaByName(object zone, string areaName)

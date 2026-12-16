@@ -9,7 +9,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.0.0"; } }
+        public string Version { get { return "1.0.1"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -72,6 +72,10 @@ namespace DogCompanion
                 postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnZoneEnterPostfix"));
 
             context.Harmony.Patch(
+                comp.LoadGameMethod,
+                postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnLoadGamePostfix"));
+
+            context.Harmony.Patch(
                 comp.ZoneExitMethod,
                 prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnZoneExitPrefix"));
 
@@ -110,7 +114,7 @@ namespace DogCompanion
 
         // --- Zone Lifecycle Hooks ---
 
-        private static void OnZoneExitPrefix()
+        private static void OnZoneExitPrefix(bool __0)
         {
             if (_context == null || _config == null) return;
             try
@@ -151,8 +155,12 @@ namespace DogCompanion
                         }
                     }
 
-                    // Always despawn cleanly before Underrail serializes the leaving zone to prevent duplicates
-                    comp.DespawnEntity(dog);
+                    // d6f::arr(true) is called when actually leaving the zone;
+                    // d6f::arr(false) is called during Save/Autosave/Quicksave while staying in the zone.
+                    if (__0)
+                    {
+                        comp.DespawnEntity(dog);
+                    }
                 }
             }
             catch (Exception ex)
@@ -162,6 +170,16 @@ namespace DogCompanion
         }
 
         private static void OnZoneEnterPostfix()
+        {
+            EnsureDogForCurrentZone("ZoneEnter");
+        }
+
+        private static void OnLoadGamePostfix()
+        {
+            EnsureDogForCurrentZone("LoadGame");
+        }
+
+        private static void EnsureDogForCurrentZone(string trigger)
         {
             if (_context == null || _config == null) return;
             try
@@ -196,6 +214,10 @@ namespace DogCompanion
                 bool following = comp.GetGlobalBool(KeyFollowing, false);
                 bool downed = comp.GetGlobalBool(KeyDowned, false);
 
+                _context.Logger.Info(string.Format(
+                    "Zone ready ({0}): zone='{1}', recruited={2}, following={3}, downed={4}",
+                    trigger, zoneName, recruited, following, downed));
+
                 if (downed)
                 {
                     _context.Logger.Info("Dog is downed; waiting for player to revive him at a doctor.");
@@ -212,10 +234,23 @@ namespace DogCompanion
                     if (string.Equals(zoneName, StartingZoneName, StringComparison.OrdinalIgnoreCase))
                     {
                         object wpArea, wpPos;
-                        if (FindStartingRoomSpot(comp, zone, out wpArea, out wpPos))
+                        string spotReason;
+                        if (FindStartingRoomSpot(comp, zone, out wpArea, out wpPos, out spotReason))
                         {
-                            SpawnAndConfigureDog(api, comp, wpArea, wpPos, false, false, false, 1.0f);
-                            _context.Logger.Info("Spawned unrecruited stray dog outside player's quarters in " + zoneName + ".");
+                            object spawned = SpawnAndConfigureDog(api, comp, wpArea, wpPos, false, false, false, 1.0f);
+                            if (spawned != null)
+                            {
+                                float sx, sy, sz;
+                                comp.ReadVector3(comp.GetEntityPosition(spawned), out sx, out sy, out sz);
+                                _context.Logger.Info(string.Format(
+                                    "Spawned unrecruited stray dog in {0} via {1} at ({2:0.0}, {3:0.0}).",
+                                    zoneName, spotReason, sx, sy));
+                            }
+                        }
+                        else
+                        {
+                            List<string> wps = comp.ListWaypointNames(zone);
+                            _context.Logger.Warn("Could not find starting spot in " + zoneName + ". Waypoints: " + string.Join(", ", wps.ToArray()));
                         }
                     }
                     return;
@@ -254,7 +289,8 @@ namespace DogCompanion
 
                         if (targetArea == null || targetPos == null)
                         {
-                            if (!FindStartingRoomSpot(comp, zone, out targetArea, out targetPos))
+                            string spotReason;
+                            if (!FindStartingRoomSpot(comp, zone, out targetArea, out targetPos, out spotReason))
                             {
                                 object player = comp.GetPlayerEntity();
                                 targetArea = comp.GetEntityArea(player);
@@ -272,22 +308,58 @@ namespace DogCompanion
             }
             catch (Exception ex)
             {
-                _context.Logger.Error("Error in OnZoneEnterPostfix.", ex);
+                _context.Logger.Error("Error in EnsureDogForCurrentZone (" + trigger + ").", ex);
             }
         }
 
-        private static bool FindStartingRoomSpot(UnderrailCompanionApi comp, object zone, out object area, out object pos)
+        private static bool FindStartingRoomSpot(UnderrailCompanionApi comp, object zone, out object area, out object pos, out string reason)
         {
-            for (int i = 0; i < StartingWaypoints.Length; i++)
+            // 1. Try explicit outside-quarters waypoints first
+            for (int i = 0; i < StartingWaypoints.Length - 1; i++)
             {
                 if (comp.FindWaypoint(zone, StartingWaypoints[i], out area, out pos))
                 {
+                    reason = "waypoint '" + StartingWaypoints[i] + "'";
                     return true;
                 }
             }
-            area = null;
-            pos = null;
-            return false;
+
+            // 2. Locate the 'start' waypoint (inside player's quarters) and step 2.2 tiles past the nearest door into the hallway
+            object startArea, startPos;
+            if (comp.FindWaypoint(zone, "start", out startArea, out startPos))
+            {
+                object doorPos = comp.FindNearestDoorPosition(startArea, startPos, 14f);
+                if (doorPos != null)
+                {
+                    float sx, sy, sz, dx, dy, dz;
+                    comp.ReadVector3(startPos, out sx, out sy, out sz);
+                    comp.ReadVector3(doorPos, out dx, out dy, out dz);
+                    float vx = dx - sx;
+                    float vy = dy - sy;
+                    float len = (float)Math.Sqrt(vx * vx + vy * vy);
+                    if (len > 0.1f)
+                    {
+                        float outX = dx + (vx / len) * 2.2f;
+                        float outY = dy + (vy / len) * 2.2f;
+                        area = startArea;
+                        pos = comp.CreateVector3(outX, outY, dz);
+                        reason = "outside nearest door from 'start'";
+                        return true;
+                    }
+                }
+
+                area = startArea;
+                pos = startPos;
+                reason = "waypoint 'start'";
+                return true;
+            }
+
+            // 3. Final fallback: spawn near the player in the starting zone
+            object player = comp.GetPlayerEntity();
+            area = comp.GetEntityArea(player);
+            pos = comp.GetEntityPosition(player);
+            reason = "player position fallback";
+            return area != null && pos != null;
         }
 
         private static object SpawnAndConfigureDog(
