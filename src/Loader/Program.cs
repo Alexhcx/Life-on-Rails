@@ -16,12 +16,23 @@ namespace UnderrailModLoader
         private static string _modsRootDir;
         private static string _libsDir;
         private static string _modulesDir;
+        private static string _bepInExCoreDir;
+        private static string _bepInExLauncherExe;
+        private static bool _useBepInEx;
+
+        // State used during BepInEx coexistence callback
+        private static ModLogger _bepLogger;
+        private static List<IUnderrailModule> _bepLoadedModules;
+        private static bool _bepDryRun;
+        private static bool _bepModulesInitialized;
+        private static Harmony _bepBridgeHarmony;
 
         [STAThread]
         private static int Main(string[] args)
         {
             _gameDir = AppDomain.CurrentDomain.BaseDirectory;
             bool dryRun = false;
+            bool noBepInEx = false;
             var gameArgs = new List<string>();
 
             for (int i = 0; i < args.Length; i++)
@@ -34,6 +45,10 @@ namespace UnderrailModLoader
                 {
                     dryRun = true;
                 }
+                else if (string.Equals(args[i], "--no-bepinex", StringComparison.OrdinalIgnoreCase))
+                {
+                    noBepInEx = true;
+                }
                 else
                 {
                     gameArgs.Add(args[i]);
@@ -43,6 +58,12 @@ namespace UnderrailModLoader
             _modsRootDir = Path.Combine(_gameDir, "UnderrailMods");
             _libsDir = Path.Combine(_modsRootDir, "lib");
             _modulesDir = Path.Combine(_modsRootDir, "Modules");
+            _bepInExCoreDir = Path.Combine(_gameDir, "BepInEx", "core");
+            _bepInExLauncherExe = Path.Combine(_gameDir, "BepInEx.NET.Framework.Launcher.exe");
+
+            _useBepInEx = !noBepInEx &&
+                          File.Exists(_bepInExLauncherExe) &&
+                          File.Exists(Path.Combine(_bepInExCoreDir, "0Harmony.dll"));
 
             AppDomain.CurrentDomain.AssemblyResolve += OnAssemblyResolve;
 
@@ -56,15 +77,34 @@ namespace UnderrailModLoader
                 string simpleName = new AssemblyName(args.Name).Name;
                 if (string.IsNullOrEmpty(simpleName)) return null;
 
-                string[] candidates =
+                // Reuse any already-loaded assembly with the same simple name (critical so 0Harmony 2.2.2
+                // references bind cleanly to BepInEx's already-loaded HarmonyX 2.10.1 instance).
+                foreach (Assembly loaded in AppDomain.CurrentDomain.GetAssemblies())
                 {
-                    Path.Combine(_libsDir, simpleName + ".dll"),
-                    Path.Combine(_gameDir, simpleName + ".dll"),
-                    Path.Combine(_gameDir, simpleName + ".exe"),
-                    Path.Combine(_modulesDir, simpleName + ".dll")
-                };
+                    if (string.Equals(loaded.GetName().Name, simpleName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return loaded;
+                    }
+                }
 
-                for (int i = 0; i < candidates.Length; i++)
+                var candidates = new List<string>();
+                if (_useBepInEx)
+                {
+                    candidates.Add(Path.Combine(_bepInExCoreDir, simpleName + ".dll"));
+                }
+
+                // Never load UnderrailMods\lib\0Harmony.dll when BepInEx's 0Harmony.dll is active
+                bool skipModHarmony = _useBepInEx && string.Equals(simpleName, "0Harmony", StringComparison.OrdinalIgnoreCase);
+                if (!skipModHarmony)
+                {
+                    candidates.Add(Path.Combine(_libsDir, simpleName + ".dll"));
+                }
+
+                candidates.Add(Path.Combine(_gameDir, simpleName + ".dll"));
+                candidates.Add(Path.Combine(_gameDir, simpleName + ".exe"));
+                candidates.Add(Path.Combine(_modulesDir, simpleName + ".dll"));
+
+                for (int i = 0; i < candidates.Count; i++)
                 {
                     if (File.Exists(candidates[i]))
                     {
@@ -107,6 +147,7 @@ namespace UnderrailModLoader
             logger.Info("=== UnderrailModLoader started ===");
             logger.Info("GameDir: " + _gameDir);
             logger.Info("ModsRoot: " + _modsRootDir);
+            logger.Info("Harmony assembly: " + typeof(Harmony).Assembly.FullName + " (" + typeof(Harmony).Assembly.Location + ")");
 
             string underrailExe = Path.Combine(_gameDir, "underrail.exe");
             if (!File.Exists(underrailExe))
@@ -127,16 +168,16 @@ namespace UnderrailModLoader
             {
                 Environment.CurrentDirectory = _gameDir;
 
+                if (_useBepInEx)
+                {
+                    return RunWithBepInEx(gameArgs, dryRun, logger, loadedModules);
+                }
+
+                logger.Info("Running in standalone mode (BepInEx not detected or disabled via --no-bepinex).");
                 logger.Info("Loading underrail.exe...");
                 Assembly gameAsm = Assembly.LoadFrom(underrailExe);
 
-                var gameApi = new UnderrailGameApi(gameAsm, logger.CreateScoped("GameApi"));
-                if (!gameApi.IsInitialized)
-                {
-                    logger.Warn("UnderrailGameApi could not resolve all symbols. Dependent modules may remain inactive.");
-                }
-
-                LoadModules(gameApi, logger, loadedModules);
+                InitializeFrameworkAndModules(gameAsm, logger, loadedModules);
 
                 if (dryRun)
                 {
@@ -188,6 +229,13 @@ namespace UnderrailModLoader
             }
             finally
             {
+                if (_bepBridgeHarmony != null)
+                {
+                    try { _bepBridgeHarmony.UnpatchAll(_bepBridgeHarmony.Id); }
+                    catch { }
+                    _bepBridgeHarmony = null;
+                }
+
                 for (int i = loadedModules.Count - 1; i >= 0; i--)
                 {
                     try
@@ -202,6 +250,161 @@ namespace UnderrailModLoader
                 }
                 logger.Info("=== UnderrailModLoader finished ===");
             }
+        }
+
+        private static int RunWithBepInEx(
+            string[] gameArgs,
+            bool dryRun,
+            ModLogger logger,
+            List<IUnderrailModule> loadedModules)
+        {
+            logger.Info("BepInEx detected! Starting in BepInEx coexistence mode (compatible with Flippy Switchy and other BepInEx plugins).");
+            logger.Info("BepInEx launcher: " + _bepInExLauncherExe);
+
+            _bepLogger = logger;
+            _bepLoadedModules = loadedModules;
+            _bepDryRun = dryRun;
+            _bepModulesInitialized = false;
+
+            Assembly bepLauncherAsm = Assembly.LoadFrom(_bepInExLauncherExe);
+            Assembly bepPreloaderCoreAsm = Assembly.Load("BepInEx.Preloader.Core");
+            Assembly bepCoreAsm = Assembly.Load("BepInEx.Core");
+
+            const BindingFlags Any = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+
+            // 1. Initialize BepInEx's PlatformUtils & Paths BEFORE any HarmonyX detour touches MonoMod's PlatformHelper.Current
+            Type platformUtilsType = bepPreloaderCoreAsm.GetType("BepInEx.Preloader.Core.PlatformUtils", false);
+            MethodInfo setPlatform = platformUtilsType != null
+                ? platformUtilsType.GetMethod("SetPlatform", Any, null, Type.EmptyTypes, null)
+                : null;
+
+            Type pathsType = bepCoreAsm.GetType("BepInEx.Paths", false);
+            MethodInfo setExecutablePath = pathsType != null
+                ? pathsType.GetMethod("SetExecutablePath", Any, null, new[] { typeof(string), typeof(string), typeof(string), typeof(bool), typeof(string[]) }, null)
+                : null;
+
+            Type bepProgramType = bepLauncherAsm.GetType("BepInEx.NET.Framework.Launcher.Program", false);
+            PropertyInfo resolveDirsProp = bepProgramType != null ? bepProgramType.GetProperty("ResolveDirectories", Any) : null;
+
+            Type sharedEntryType = bepLauncherAsm.GetType("BepInEx.NET.Shared.SharedEntrypoint", false);
+            MethodInfo remoteResolve = sharedEntryType != null
+                ? sharedEntryType.GetMethod("RemoteResolve", Any, null, new[] { typeof(List<string>) }, null)
+                : null;
+            MethodInfo localResolve = sharedEntryType != null
+                ? sharedEntryType.GetMethod("LocalResolve", Any, null, new[] { typeof(object), typeof(ResolveEventArgs) }, null)
+                : null;
+
+            Type assemblyFixesType = bepLauncherAsm.GetType("BepInEx.NET.Framework.Launcher.RuntimeFixes.AssemblyFixes", false);
+            MethodInfo assemblyFixesExecute = assemblyFixesType != null
+                ? assemblyFixesType.GetMethod("Execute", Any, null, new[] { typeof(Assembly) }, null)
+                : null;
+
+            Type runnerType = bepLauncherAsm.GetType("BepInEx.NET.Framework.Launcher.NetPreloaderRunner", false);
+            MethodInfo preloaderMain = runnerType != null
+                ? runnerType.GetMethod("PreloaderMain", Any, null, new[] { typeof(string[]) }, null)
+                : null;
+
+            if (setPlatform == null || setExecutablePath == null || assemblyFixesExecute == null || preloaderMain == null)
+            {
+                throw new MissingMethodException("Unsupported BepInEx.NET.Framework.Launcher.exe layout.");
+            }
+
+            if (resolveDirsProp != null)
+            {
+                var resolveDirs = resolveDirsProp.GetValue(null, null) as List<string>;
+                if (resolveDirs != null && !resolveDirs.Contains(_bepInExCoreDir))
+                {
+                    resolveDirs.Add(_bepInExCoreDir);
+                    if (remoteResolve != null)
+                    {
+                        var handler = remoteResolve.Invoke(null, new object[] { resolveDirs }) as ResolveEventHandler;
+                        if (handler != null) AppDomain.CurrentDomain.AssemblyResolve += handler;
+                    }
+                }
+            }
+
+            setPlatform.Invoke(null, null);
+
+            string virtualExePath = Path.Combine(_gameDir, Path.GetFileName(Assembly.GetExecutingAssembly().Location));
+            setExecutablePath.Invoke(null, new object[] { virtualExePath, null, null, false, null });
+
+            if (localResolve != null)
+            {
+                var localHandler = (ResolveEventHandler)Delegate.CreateDelegate(typeof(ResolveEventHandler), localResolve);
+                AppDomain.CurrentDomain.AssemblyResolve += localHandler;
+            }
+
+            // 2. Now safe to attach our HarmonyX postfix to AssemblyFixes.Execute (fires right after BepInEx loads plugins)
+            _bepBridgeHarmony = new Harmony("underrail.modloader.bepinex.bridge");
+            _bepBridgeHarmony.Patch(
+                assemblyFixesExecute,
+                postfix: new HarmonyMethod(typeof(Program), "OnBepInExAssemblyFixesPostfix"));
+
+            logger.Info("Hooked BepInEx AssemblyFixes.Execute; handing control to BepInEx preloader and plugin chainloader...");
+
+            // 3. Run BepInEx preloader, plugin chainloader (FlippySwitchy etc.), our postfix, and underrail.exe
+            preloaderMain.Invoke(null, new object[] { gameArgs });
+
+            if (!_bepModulesInitialized)
+            {
+                logger.Warn("BepInEx exited before reaching AssemblyFixes.Execute (check BepInEx/LogOutput.log for details).");
+                return 1;
+            }
+
+            return 0;
+        }
+
+        private static void OnBepInExAssemblyFixesPostfix(Assembly __0)
+        {
+            if (_bepModulesInitialized || __0 == null || _bepLogger == null) return;
+            _bepModulesInitialized = true;
+
+            try
+            {
+                _bepLogger.Info("BepInEx finished loading plugins! Initializing UnderrailModFramework modules on shared assembly: " + __0.FullName);
+                InitializeFrameworkAndModules(__0, _bepLogger, _bepLoadedModules);
+
+                if (_bepDryRun)
+                {
+                    _bepLogger.Info("Dry-run completed successfully in BepInEx coexistence mode (" + _bepLoadedModules.Count + " module(s) loaded).");
+                    Console.WriteLine("DRY-RUN OK (BepInEx coexistence): " + _bepLoadedModules.Count + " module(s) initialized.");
+
+                    MethodInfo ep = __0.EntryPoint;
+                    if (ep != null && _bepBridgeHarmony != null)
+                    {
+                        _bepBridgeHarmony.Patch(
+                            ep,
+                            prefix: new HarmonyMethod(typeof(Program), "OnDryRunSkipGameEntryPrefix"));
+                    }
+                }
+                else
+                {
+                    _bepLogger.Info("All UnderrailModFramework modules initialized alongside BepInEx. Launching Underrail...");
+                }
+            }
+            catch (Exception ex)
+            {
+                _bepLogger.Error("Error initializing UnderrailModFramework modules during BepInEx coexistence.", ex);
+            }
+        }
+
+        private static bool OnDryRunSkipGameEntryPrefix()
+        {
+            return false;
+        }
+
+        private static void InitializeFrameworkAndModules(
+            Assembly gameAsm,
+            ModLogger logger,
+            List<IUnderrailModule> loadedModules)
+        {
+            var gameApi = new UnderrailGameApi(gameAsm, logger.CreateScoped("GameApi"));
+            if (!gameApi.IsInitialized)
+            {
+                logger.Warn("UnderrailGameApi could not resolve all symbols. Dependent modules may remain inactive.");
+            }
+
+            LoadModules(gameApi, logger, loadedModules);
         }
 
         private sealed class DiscoveredModule

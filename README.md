@@ -5,7 +5,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 ## Project Structure
 
 - `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, and `UnderrailXpApi` (centralized reflection bridge to Underrail's obfuscated internals).
-- `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe`, discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
+- `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, and doctor revival.
 - `src/Modules/KillXpThreshold/` -> Configurable minimum player damage percentage (default `25%`) required to earn Classic kill XP when any NPC or companion kills an enemy.
@@ -28,6 +28,23 @@ Launch the game with mods enabled using:
 
 > **Steam Tip:** You can also set Underrail's Steam Launch Options to:
 > `"D:\SteamLibrary\steamapps\common\Underrail\UnderrailModLoader.exe" %command%`
+
+---
+
+## Compatibility with BepInEx & Third-Party Plugins (e.g. White Grey's Flippy Switchy)
+
+`UnderrailModLoader.exe` automatically supports running alongside **BepInEx (.NET Framework Launcher)** and BepInEx plugins such as **White Grey's Flippy Switchy Underrail Plugin**, without bundling any third-party files:
+
+1. Install White Grey's Flippy Switchy (and its BepInEx files) into your Underrail folder as instructed by its author (`BepInEx.NET.Framework.Launcher.exe`, `BepInEx/`, etc.).
+2. Install this mod framework using `.\install.ps1` (it never touches or overwrites anything in `BepInEx/`).
+3. Launch the game via **`UnderrailModLoader.exe`** (instead of launching `BepInEx.NET.Framework.Launcher.exe` directly).
+
+When `UnderrailModLoader.exe` detects `BepInEx.NET.Framework.Launcher.exe` and `BepInEx/core/0Harmony.dll` in the game directory, it automatically:
+- Shares BepInEx's single `0Harmony.dll` (HarmonyX) instance across both BepInEx plugins and all `UnderrailMods` modules (preventing dual-Harmony detour conflicts).
+- Chains into BepInEx's preloader and plugin chainloader so `FlippySwitchy` and other BepInEx plugins initialize normally.
+- Loads all enabled `UnderrailMods` modules (`AlliesFriendlyFire`, `DogCompanion`, `KillXpThreshold`) onto the same `underrail.exe` assembly right before the game starts.
+
+> Pass `--no-bepinex` to `UnderrailModLoader.exe` if you ever want to temporarily bypass BepInEx and launch only `UnderrailMods`.
 
 ---
 
