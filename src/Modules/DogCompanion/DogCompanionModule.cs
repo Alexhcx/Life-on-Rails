@@ -9,7 +9,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.0.1"; } }
+        public string Version { get { return "1.0.2"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -47,6 +47,11 @@ namespace DogCompanion
         private const string AiPropFollowTarget = "FollowTargetRegCategory";
         private const string AiPropFollowDistance = "FollowDistance";
         private const string AiPropDogForceStand = "DogForceStand";
+        private const string AiPropDogState = "DogState";
+
+        // eqf (RathoundBehavior) priorities: Standing/Sitting = 0.60, NoiseBackup = 0.65, CombatNearEnemies = 1.00, InitDialog = 3.00
+        private const float FollowTargetPriority = 0.85f;
+        private const float FollowTargetMargin = 0.5f;
 
         private static ModContext _context;
         private static DogCompanionConfig _config;
@@ -423,7 +428,7 @@ namespace DogCompanion
             object bm6 = comp.GetAiAspect(dog);
             if (bm6 != null)
             {
-                comp.InjectFollowTargetBehavior(bm6, 0.52f);
+                comp.InjectFollowTargetBehavior(bm6, FollowTargetPriority, FollowTargetMargin, true);
             }
 
             return dog;
@@ -441,6 +446,7 @@ namespace DogCompanion
                 comp.SetProperty(props, AiPropFollowTarget, "player");
                 comp.SetProperty(props, AiPropFollowDistance, _config.FollowDistance);
                 comp.SetProperty(props, AiPropDogForceStand, true);
+                comp.RemoveProperty(props, AiPropDogState);
             }
             else
             {
@@ -483,7 +489,7 @@ namespace DogCompanion
                 object entity = comp.GetEntityFromAi(__instance);
                 if (entity == null || comp.GetEntityGuid(entity) != DogEntityGuid) return;
 
-                if (comp.InjectFollowTargetBehavior(__instance, 0.52f))
+                if (comp.InjectFollowTargetBehavior(__instance, FollowTargetPriority, FollowTargetMargin, true))
                 {
                     bool recruited = comp.GetGlobalBool(KeyRecruited, false);
                     bool following = comp.GetGlobalBool(KeyFollowing, false);
@@ -747,7 +753,7 @@ namespace DogCompanion
                 }
                 ApplyAiFollowProperties(comp, dog, true);
                 object bm6 = comp.GetAiAspect(dog);
-                if (bm6 != null) comp.InjectFollowTargetBehavior(bm6, 0.52f);
+                if (bm6 != null) comp.InjectFollowTargetBehavior(bm6, FollowTargetPriority, FollowTargetMargin, true);
                 api.SpeakOverhead(amc, "Woof!", true);
             }
 
@@ -765,7 +771,12 @@ namespace DogCompanion
             if (dog != null)
             {
                 ApplyAiFollowProperties(comp, dog, follow);
-                if (!follow)
+                if (follow)
+                {
+                    object bm6 = comp.GetAiAspect(dog);
+                    if (bm6 != null) comp.InjectFollowTargetBehavior(bm6, FollowTargetPriority, FollowTargetMargin, true);
+                }
+                else
                 {
                     SaveWaitPosition(comp, dog);
                 }
