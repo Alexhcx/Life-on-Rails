@@ -9,7 +9,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.1.1"; } }
+        public string Version { get { return "1.2.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -58,6 +58,11 @@ namespace DogCompanion
         private static DogCompanionConfig _config;
         private static CompanionStatsSnapshot _blueprintBaseline;
 
+        // Cached runtime state for zero-overhead AI tick stealth synchronization
+        private static object _activeDogAi;
+        private static bool _dogFollowing;
+        private static bool? _lastSyncedPlayerStealth;
+
         public void Initialize(ModContext context)
         {
             _context = context;
@@ -93,6 +98,13 @@ namespace DogCompanion
             context.Harmony.Patch(
                 comp.AiCreateBehaviorMethod,
                 postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnAiCreateBehaviorPostfix"));
+
+            if (comp.HasStealthApi && comp.AiUpdateTickMethod != null)
+            {
+                context.Harmony.Patch(
+                    comp.AiUpdateTickMethod,
+                    postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnAiUpdateTickPostfix"));
+            }
 
             if (comp.DogSitOrBarkCondMethod != null)
             {
@@ -132,8 +144,8 @@ namespace DogCompanion
                 postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnDialogActionPostfix"));
 
             context.Logger.Info(string.Format(
-                "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}, BaseLevel={4}, BaseSkillMultiplier={5:0.00}",
-                _config.DogName, _config.BlueprintPath, _config.FollowDistance, _config.ScaleWithPlayerLevel, _config.BaseLevel, _config.BaseSkillMultiplier));
+                "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}, BaseLevel={4}, BaseSkillMultiplier={5:0.00}, MatchPlayerStealth={6}",
+                _config.DogName, _config.BlueprintPath, _config.FollowDistance, _config.ScaleWithPlayerLevel, _config.BaseLevel, _config.BaseSkillMultiplier, _config.MatchPlayerStealth));
         }
 
         public void Unload()
@@ -192,6 +204,8 @@ namespace DogCompanion
                     if (__0)
                     {
                         comp.DespawnEntity(dog);
+                        _activeDogAi = null;
+                        _lastSyncedPlayerStealth = null;
                     }
                 }
             }
@@ -442,6 +456,10 @@ namespace DogCompanion
 
                 int targetLevel = ComputeTargetDogLevel(comp);
                 comp.ApplyCompanionStats(efk, _blueprintBaseline, BuildStatsSpec(), targetLevel, hpRatio);
+                if (recruited && _config.MatchPlayerStealth)
+                {
+                    comp.EnsureStealthAbility(efk);
+                }
 
                 string abSummary, skSummary;
                 float curHp, maxHp;
@@ -466,6 +484,10 @@ namespace DogCompanion
             {
                 comp.InjectFollowTargetBehavior(bm6, FollowTargetPriority, FollowTargetMargin, true);
             }
+
+            _activeDogAi = bm6;
+            _dogFollowing = recruited && following;
+            _lastSyncedPlayerStealth = null;
 
             return dog;
         }
@@ -534,11 +556,77 @@ namespace DogCompanion
                     bool recruited = comp.GetGlobalBool(KeyRecruited, false);
                     bool following = comp.GetGlobalBool(KeyFollowing, false);
                     ApplyAiFollowProperties(comp, entity, recruited && following);
+                    _activeDogAi = __instance;
+                    _dogFollowing = recruited && following;
                 }
             }
             catch (Exception ex)
             {
                 _context.Logger.Error("Error in OnAiCreateBehaviorPostfix.", ex);
+            }
+        }
+
+        private static void OnAiUpdateTickPostfix(object __instance)
+        {
+            if (_context == null || _config == null || !_config.MatchPlayerStealth) return;
+            if (!_dogFollowing || _activeDogAi == null || !ReferenceEquals(__instance, _activeDogAi)) return;
+
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+                if (!comp.HasStealthApi) return;
+
+                bool playerStealth = comp.IsPlayerInStealth();
+                if (_lastSyncedPlayerStealth.HasValue && _lastSyncedPlayerStealth.Value == playerStealth)
+                {
+                    return;
+                }
+
+                if (api.IsInCombat())
+                {
+                    return;
+                }
+
+                object dog = comp.GetEntityFromAi(__instance);
+                if (dog == null || comp.GetEntityGuid(dog) != DogEntityGuid)
+                {
+                    _activeDogAi = null;
+                    return;
+                }
+
+                object dogAmc = comp.GetAmcAspect(dog);
+                object dogEfk = api.GetCharacterFromAspect(dogAmc);
+                if (dogEfk == null || api.IsCharacterDead(dogEfk) || comp.IsCharacterInCombat(dogEfk))
+                {
+                    return;
+                }
+
+                bool dogStealth = comp.IsCharacterInStealth(dogEfk);
+                if (dogStealth == playerStealth)
+                {
+                    _lastSyncedPlayerStealth = playerStealth;
+                    return;
+                }
+
+                bool toggled = comp.TrySetCharacterStealth(dog, dogAmc, dogEfk, playerStealth);
+                if (toggled)
+                {
+                    _lastSyncedPlayerStealth = playerStealth;
+                    _context.Logger.Info(string.Format(
+                        "Companion '{0}' {1} Stealth Mode to match player.",
+                        _config.DogName, playerStealth ? "entered" : "exited"));
+                }
+                else if (playerStealth)
+                {
+                    // If entering stealth was blocked (e.g. detected by an enemy), avoid retrying every tick
+                    // until the player toggles stealth again.
+                    _lastSyncedPlayerStealth = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnAiUpdateTickPostfix (stealth sync).", ex);
             }
         }
 
@@ -629,6 +717,8 @@ namespace DogCompanion
 
                 comp.SetGlobalBool(KeyDowned, true);
                 comp.SetGlobalFloat(KeyHpRatio, 0f);
+                _activeDogAi = null;
+                _lastSyncedPlayerStealth = null;
 
                 _context.Logger.Info("Companion '" + _config.DogName + "' fell in combat and needs a doctor to revive.");
                 if (_config.ShowCombatLogMessages)
@@ -862,6 +952,10 @@ namespace DogCompanion
                 ApplyAiFollowProperties(comp, dog, true);
                 object bm6 = comp.GetAiAspect(dog);
                 if (bm6 != null) comp.InjectFollowTargetBehavior(bm6, FollowTargetPriority, FollowTargetMargin, true);
+                if (efk != null && _config.MatchPlayerStealth) comp.EnsureStealthAbility(efk);
+                _activeDogAi = bm6;
+                _dogFollowing = true;
+                _lastSyncedPlayerStealth = null;
                 api.SpeakOverhead(amc, "Woof!", true);
             }
 
@@ -875,20 +969,28 @@ namespace DogCompanion
         private static void HandleSetFollowing(UnderrailGameApi api, UnderrailCompanionApi comp, bool follow)
         {
             comp.SetGlobalBool(KeyFollowing, follow);
+            _dogFollowing = follow;
+            _lastSyncedPlayerStealth = null;
             object dog = FindDogInCurrentZone(comp);
             if (dog != null)
             {
                 ApplyAiFollowProperties(comp, dog, follow);
+                object amc = comp.GetAmcAspect(dog);
                 if (follow)
                 {
                     object bm6 = comp.GetAiAspect(dog);
                     if (bm6 != null) comp.InjectFollowTargetBehavior(bm6, FollowTargetPriority, FollowTargetMargin, true);
+                    _activeDogAi = bm6;
                 }
                 else
                 {
                     SaveWaitPosition(comp, dog);
+                    object efk = api.GetCharacterFromAspect(amc);
+                    if (efk != null && comp.IsCharacterInStealth(efk))
+                    {
+                        comp.TrySetCharacterStealth(dog, amc, efk, false);
+                    }
                 }
-                object amc = comp.GetAmcAspect(dog);
                 api.SpeakOverhead(amc, follow ? "Woof!" : "*sits down*", true);
             }
 
@@ -938,6 +1040,8 @@ namespace DogCompanion
         private static void HandleDismissToSgs(UnderrailGameApi api, UnderrailCompanionApi comp)
         {
             comp.SetGlobalBool(KeyFollowing, false);
+            _dogFollowing = false;
+            _lastSyncedPlayerStealth = null;
             comp.SetGlobalString(KeyWaitZone, StartingZoneName);
             comp.SetGlobalString(KeyWaitArea, string.Empty);
             comp.SetGlobalFloat(KeyWaitX, -1f);
