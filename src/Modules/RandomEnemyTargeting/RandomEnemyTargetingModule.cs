@@ -11,7 +11,7 @@ namespace RandomEnemyTargeting
     {
         public string Id { get { return "RandomEnemyTargeting"; } }
         public string Name { get { return "Random Enemy Targeting"; } }
-        public string Version { get { return "1.0.0"; } }
+        public string Version { get { return "1.0.1"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
