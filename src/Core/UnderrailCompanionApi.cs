@@ -1417,7 +1417,8 @@ namespace UnderrailModFramework
             skillsLine = string.Empty;
             if (efk == null) return;
 
-            var abMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var abBaseMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var abEffMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             object abilities = _efkGetBaseAbilitiesMethod.Invoke(efk, null);
             IEnumerable abList = abilities != null ? _bn2GetListMethod.Invoke(abilities, null) as IEnumerable : null;
             if (abList != null)
@@ -1427,12 +1428,14 @@ namespace UnderrailModFramework
                     string name = _toGetNameMethod.Invoke(ab, null) as string;
                     if (!string.IsNullOrEmpty(name))
                     {
-                        abMap[name] = (int)_statGetModMethod.Invoke(ab, null);
+                        abBaseMap[name] = (int)_statGetBaseMethod.Invoke(ab, null);
+                        abEffMap[name] = (int)_statGetModMethod.Invoke(ab, null);
                     }
                 }
             }
 
-            var skMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var skBaseMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var skEffMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             object skills = _efkSkillsField.GetValue(efk);
             IEnumerable skList = skills != null ? _echGetListMethod.Invoke(skills, null) as IEnumerable : null;
             if (skList != null)
@@ -1442,25 +1445,44 @@ namespace UnderrailModFramework
                     string name = _csnGetNameMethod.Invoke(sk, null) as string;
                     if (!string.IsNullOrEmpty(name))
                     {
-                        skMap[name] = (int)_statGetModMethod.Invoke(sk, null);
+                        skBaseMap[name] = (int)_statGetBaseMethod.Invoke(sk, null);
+                        skEffMap[name] = (int)_statGetModMethod.Invoke(sk, null);
                     }
                 }
             }
 
-            int str, dex, agi, con, per;
-            abMap.TryGetValue("Strength", out str);
-            abMap.TryGetValue("Dexterity", out dex);
-            abMap.TryGetValue("Agility", out agi);
-            abMap.TryGetValue("Constitution", out con);
-            abMap.TryGetValue("Perception", out per);
-            abilitiesLine = string.Format("STR {0} | DEX {1} | AGI {2} | CON {3} | PER {4}", str, dex, agi, con, per);
+            abilitiesLine = string.Format("{0} | {1} | {2} | {3} | {4} | {5} | {6}",
+                FormatAbilityStat("STR", "Strength", abBaseMap, abEffMap),
+                FormatAbilityStat("DEX", "Dexterity", abBaseMap, abEffMap),
+                FormatAbilityStat("AGI", "Agility", abBaseMap, abEffMap),
+                FormatAbilityStat("CON", "Constitution", abBaseMap, abEffMap),
+                FormatAbilityStat("PER", "Perception", abBaseMap, abEffMap),
+                FormatAbilityStat("WIL", "Will", abBaseMap, abEffMap),
+                FormatAbilityStat("INT", "Intelligence", abBaseMap, abEffMap));
 
-            int melee, dodge, evasion, stealth;
-            skMap.TryGetValue("Melee", out melee);
-            skMap.TryGetValue("Dodge", out dodge);
-            skMap.TryGetValue("Evasion", out evasion);
-            skMap.TryGetValue("Stealth", out stealth);
-            skillsLine = string.Format("Melee {0} | Dodge {1} | Evasion {2} | Stealth {3}", melee, dodge, evasion, stealth);
+            skillsLine = string.Format("{0} | {1} | {2} | {3}",
+                FormatSkillStat("Melee", "Melee", skBaseMap, skEffMap),
+                FormatSkillStat("Dodge", "Dodge", skBaseMap, skEffMap),
+                FormatSkillStat("Evasion", "Evasion", skBaseMap, skEffMap),
+                FormatSkillStat("Stealth", "Stealth", skBaseMap, skEffMap));
+        }
+
+        private static string FormatAbilityStat(string label, string key, Dictionary<string, int> baseMap, Dictionary<string, int> effMap)
+        {
+            int b, e;
+            baseMap.TryGetValue(key, out b);
+            effMap.TryGetValue(key, out e);
+            return b == e
+                ? string.Format("{0} {1}", label, b)
+                : string.Format("{0} {1} ({2})", label, b, e);
+        }
+
+        private static string FormatSkillStat(string label, string key, Dictionary<string, int> baseMap, Dictionary<string, int> effMap)
+        {
+            int b, e;
+            baseMap.TryGetValue(key, out b);
+            effMap.TryGetValue(key, out e);
+            return string.Format("{0} {1} ({2})", label, b, e);
         }
 
         /// <summary>
