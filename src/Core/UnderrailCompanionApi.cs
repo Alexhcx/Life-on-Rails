@@ -98,8 +98,11 @@ namespace UnderrailModFramework
         private Type _atrType;
         private Type _d55Type;
         private Type _dzcType;
-        private Type _eopType; // HealPlayer dialog script
-        private Type _d5uType; // HealCharacter dialog script
+        private Type _eopType; // HealPlayer locale script (cze, wrapped inside b6e::a)
+        private Type _d5uType; // HealCharacter locale script (cze, wrapped inside b6e::a)
+        private Type _b6eType; // RunScript dialog action (esc) containing cze field 'a'
+        private FieldInfo _b6eScriptField;
+        private Type _b0nType; // StartTrade dialog action (esc)
 
         // Services & World
         private MethodInfo _getGameServiceMethod;      // bpo::GetService<cnk>()
@@ -359,6 +362,12 @@ namespace UnderrailModFramework
                 _dzcType = ReqType("dzc");
                 _eopType = _gameAsm.GetType("eop", false);
                 _d5uType = _gameAsm.GetType("d5u", false);
+                _b6eType = _gameAsm.GetType("b6e", false);
+                if (_b6eType != null)
+                {
+                    _b6eScriptField = _b6eType.GetField("a", Any);
+                }
+                _b0nType = _gameAsm.GetType("b0n", false);
 
                 // Hook targets
                 ZoneEnterMethod = d6fType.GetMethod("ars", Any, null, Type.EmptyTypes, null);
@@ -2377,6 +2386,31 @@ namespace UnderrailModFramework
                 if (act == null) continue;
                 if ((_eopType != null && _eopType.IsInstanceOfType(act)) ||
                     (_d5uType != null && _d5uType.IsInstanceOfType(act)))
+                {
+                    return true;
+                }
+                if (_b6eType != null && _b6eScriptField != null && _b6eType.IsInstanceOfType(act))
+                {
+                    object script = _b6eScriptField.GetValue(act);
+                    if (script != null &&
+                        ((_eopType != null && _eopType.IsInstanceOfType(script)) ||
+                         (_d5uType != null && _d5uType.IsInstanceOfType(script))))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        public bool NodeHasTradeAction(object dzc)
+        {
+            if (dzc == null || !_dzcType.IsInstanceOfType(dzc) || _b0nType == null) return false;
+            IEnumerable actions = _dzcGetActionsMethod.Invoke(dzc, null) as IEnumerable;
+            if (actions == null) return false;
+            foreach (object act in actions)
+            {
+                if (act != null && _b0nType.IsInstanceOfType(act))
                 {
                     return true;
                 }

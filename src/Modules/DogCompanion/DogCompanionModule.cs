@@ -10,7 +10,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.6.2"; } }
+        public string Version { get { return "1.6.3"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -79,6 +79,7 @@ namespace DogCompanion
         // Cached active doctor conversation state for live ad7::a response injection
         private static bool _activeDoctorOfferHeal;
         private static bool _activeDoctorDogDowned;
+        private static bool _activeDoctorHasServiceHubs;
         private static readonly HashSet<object> _injectedDoctorReplyNodes = new HashSet<object>();
         private static readonly HashSet<object> _injectedDoctorHubNodes = new HashSet<object>();
 
@@ -1475,6 +1476,7 @@ namespace DogCompanion
                 {
                     _activeDoctorOfferHeal = false;
                     _activeDoctorDogDowned = false;
+                    _activeDoctorHasServiceHubs = false;
                     return;
                 }
 
@@ -1484,6 +1486,7 @@ namespace DogCompanion
                 _injectedDoctorReplyNodes.Clear();
                 _activeDoctorOfferHeal = false;
                 _activeDoctorDogDowned = false;
+                _activeDoctorHasServiceHubs = false;
 
                 bool recruited = comp.GetGlobalBool(KeyRecruited, false);
                 bool downed = comp.GetGlobalBool(KeyDowned, false);
@@ -1522,18 +1525,20 @@ namespace DogCompanion
 
                 bool shouldOffer = recruited && (downed || injured);
                 bool isDoctor;
+                bool hasServiceHubs;
                 bool injectedUpfront = DogCompanionDialogBuilder.TryPrepareDoctorDialog(
-                    comp, _config, __0, __2, shouldOffer, downed, out isDoctor,
+                    comp, _config, __0, __2, shouldOffer, downed, out isDoctor, out hasServiceHubs,
                     _injectedDoctorReplyNodes, _injectedDoctorHubNodes);
 
                 if (isDoctor && shouldOffer)
                 {
                     _activeDoctorOfferHeal = true;
                     _activeDoctorDogDowned = downed;
+                    _activeDoctorHasServiceHubs = hasServiceHubs;
                     string dlgName = comp.GetDialogName(__0) ?? string.Empty;
                     string npcName = __2 != null ? (comp.GetEntityName(__2) ?? string.Empty) : string.Empty;
                     _context.Logger.Info(string.Format(
-                        "Prepared doctor revival/healing dialogue for '{0}' (dialog='{1}', downed={2}, upfrontHubs={3}).",
+                        "Prepared doctor revival/healing dialogue for '{0}' (dialog='{1}', downed={2}, serviceHubs={3}).",
                         npcName, dlgName, downed, _injectedDoctorHubNodes.Count));
                 }
                 else if (injectedUpfront)
@@ -1553,11 +1558,19 @@ namespace DogCompanion
             try
             {
                 UnderrailCompanionApi comp = _context.GameApi.Companion;
+
+                // Only inject on doctor service-hub nodes (offering healing or trading) so first-time
+                // introductions and quest story dialogues are never interrupted or overridden.
+                bool eligibleHub = DogCompanionDialogBuilder.IsDoctorServiceHubNode(comp, __instance) ||
+                    (!_activeDoctorHasServiceHubs && DogCompanionDialogBuilder.IsFallbackExitHubNode(comp, __instance));
+
+                if (!eligibleHub) return;
+
                 if (DogCompanionDialogBuilder.TryInjectChoiceIntoDoctorNode(
                     comp, _config, __instance, _activeDoctorDogDowned,
                     _injectedDoctorReplyNodes, _injectedDoctorHubNodes))
                 {
-                    _context.Logger.Info("Injected dog healing/revival option live into displayed doctor dialogue node.");
+                    _context.Logger.Info("Injected dog healing/revival option live into doctor service-hub node.");
                 }
             }
             catch (Exception ex)
