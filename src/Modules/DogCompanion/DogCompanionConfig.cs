@@ -1,7 +1,96 @@
+using System;
+using System.Collections.Generic;
 using System.Runtime.Serialization;
 
 namespace DogCompanion
 {
+    [DataContract]
+    public sealed class DogBaseAbilitiesConfig
+    {
+        // -1 means use the vanilla dog blueprint's base ability value.
+        [DataMember(Order = 1)] public int Strength { get; set; }
+        [DataMember(Order = 2)] public int Dexterity { get; set; }
+        [DataMember(Order = 3)] public int Agility { get; set; }
+        [DataMember(Order = 4)] public int Constitution { get; set; }
+        [DataMember(Order = 5)] public int Perception { get; set; }
+        [DataMember(Order = 6)] public int Will { get; set; }
+        [DataMember(Order = 7)] public int Intelligence { get; set; }
+
+        public DogBaseAbilitiesConfig()
+        {
+            ApplyDefaults();
+        }
+
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context)
+        {
+            ApplyDefaults();
+        }
+
+        private void ApplyDefaults()
+        {
+            Strength = -1;
+            Dexterity = -1;
+            Agility = -1;
+            Constitution = -1;
+            Perception = -1;
+            Will = -1;
+            Intelligence = -1;
+        }
+
+        public Dictionary<string, int> ToOverrideDictionary()
+        {
+            var dict = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (Strength >= 1) dict["Strength"] = Strength;
+            if (Dexterity >= 1) dict["Dexterity"] = Dexterity;
+            if (Agility >= 1) dict["Agility"] = Agility;
+            if (Constitution >= 1) dict["Constitution"] = Constitution;
+            if (Perception >= 1) dict["Perception"] = Perception;
+            if (Will >= 1) dict["Will"] = Will;
+            if (Intelligence >= 1) dict["Intelligence"] = Intelligence;
+            return dict;
+        }
+    }
+
+    [DataContract]
+    public sealed class DogBaseSkillsConfig
+    {
+        // -1 means compute automatically from vanilla enemy dog skill * BaseSkillMultiplier (default 0.5).
+        [DataMember(Order = 1)] public int Melee { get; set; }
+        [DataMember(Order = 2)] public int Dodge { get; set; }
+        [DataMember(Order = 3)] public int Evasion { get; set; }
+        [DataMember(Order = 4)] public int Stealth { get; set; }
+
+        public DogBaseSkillsConfig()
+        {
+            ApplyDefaults();
+        }
+
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context)
+        {
+            ApplyDefaults();
+        }
+
+        private void ApplyDefaults()
+        {
+            Melee = -1;
+            Dodge = -1;
+            Evasion = -1;
+            Stealth = -1;
+        }
+
+        public Dictionary<string, int> ToOverrideDictionary()
+        {
+            var dict = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (Melee >= 0) dict["Melee"] = Melee;
+            if (Dodge >= 0) dict["Dodge"] = Dodge;
+            if (Evasion >= 0) dict["Evasion"] = Evasion;
+            if (Stealth >= 0) dict["Stealth"] = Stealth;
+            return dict;
+        }
+    }
+
     [DataContract]
     public sealed class DogCompanionConfig
     {
@@ -31,27 +120,69 @@ namespace DogCompanion
         public float FollowDistance { get; set; }
 
         /// <summary>
-        /// When true, automatically scales the dog's level, abilities, skills, and HP with the player's level.
+        /// When true, automatically levels the dog to match the player's level (including on existing saves).
         /// </summary>
         [DataMember(Order = 5)]
         public bool ScaleWithPlayerLevel { get; set; }
 
         /// <summary>
-        /// When true, restores the dog to full HP on zone transitions. Default is false so doctors remain meaningful.
+        /// Starting/base level of the dog companion (default 1 instead of the enemy dog's vanilla level 4).
         /// </summary>
         [DataMember(Order = 6)]
+        public int BaseLevel { get; set; }
+
+        /// <summary>
+        /// Multiplier applied to the vanilla enemy dog's base skills at BaseLevel (default 0.5 = half of an enemy dog).
+        /// </summary>
+        [DataMember(Order = 7)]
+        public float BaseSkillMultiplier { get; set; }
+
+        /// <summary>
+        /// Combat skill points (Melee, Dodge, Evasion, Stealth) gained per level above BaseLevel.
+        /// </summary>
+        [DataMember(Order = 8)]
+        public int SkillPointsPerLevel { get; set; }
+
+        /// <summary>
+        /// Adds +1 to physical abilities (STR, DEX, AGI, CON, PER) every N levels above BaseLevel (0 = disabled).
+        /// </summary>
+        [DataMember(Order = 9)]
+        public int AbilityPointEveryNLevels { get; set; }
+
+        /// <summary>
+        /// Multiplier applied to the dog's recalculated MaxHP (default 1.0).
+        /// </summary>
+        [DataMember(Order = 10)]
+        public float HealthMultiplier { get; set; }
+
+        /// <summary>
+        /// Optional overrides for the dog's Level-1 base abilities (-1 keeps the vanilla blueprint value).
+        /// </summary>
+        [DataMember(Order = 11)]
+        public DogBaseAbilitiesConfig BaseAbilities { get; set; }
+
+        /// <summary>
+        /// Optional overrides for the dog's Level-1 base skills (-1 uses vanilla enemy dog skill * BaseSkillMultiplier).
+        /// </summary>
+        [DataMember(Order = 12)]
+        public DogBaseSkillsConfig BaseSkills { get; set; }
+
+        /// <summary>
+        /// When true, restores the dog to full HP on zone transitions. Default is false so doctors remain meaningful.
+        /// </summary>
+        [DataMember(Order = 13)]
         public bool HealOnZoneTransition { get; set; }
 
         /// <summary>
         /// When true, posts status notifications to Underrail's in-game combat log.
         /// </summary>
-        [DataMember(Order = 7)]
+        [DataMember(Order = 14)]
         public bool ShowCombatLogMessages { get; set; }
 
         /// <summary>
         /// Dialogue option injected into doctors when the dog is injured or downed.
         /// </summary>
-        [DataMember(Order = 8)]
+        [DataMember(Order = 15)]
         public string DoctorHealDialogLine { get; set; }
 
         public DogCompanionConfig()
@@ -65,6 +196,12 @@ namespace DogCompanion
             ApplyDefaults();
         }
 
+        [OnDeserialized]
+        private void OnDeserialized(StreamingContext context)
+        {
+            EnsureNestedDefaults();
+        }
+
         private void ApplyDefaults()
         {
             DogName = "Rex";
@@ -72,9 +209,27 @@ namespace DogCompanion
             BlueprintPath = @"locale\creatures\dog";
             FollowDistance = 2.5f;
             ScaleWithPlayerLevel = true;
+            BaseLevel = 1;
+            BaseSkillMultiplier = 0.5f;
+            SkillPointsPerLevel = 5;
+            AbilityPointEveryNLevels = 4;
+            HealthMultiplier = 1.0f;
+            BaseAbilities = new DogBaseAbilitiesConfig();
+            BaseSkills = new DogBaseSkillsConfig();
             HealOnZoneTransition = false;
             ShowCombatLogMessages = true;
             DoctorHealDialogLine = "My dog is hurt! Can you heal him?";
+        }
+
+        public void EnsureNestedDefaults()
+        {
+            if (BaseLevel < 1) BaseLevel = 1;
+            if (BaseSkillMultiplier < 0f) BaseSkillMultiplier = 0f;
+            if (SkillPointsPerLevel < 0) SkillPointsPerLevel = 0;
+            if (AbilityPointEveryNLevels < 0) AbilityPointEveryNLevels = 0;
+            if (HealthMultiplier <= 0f) HealthMultiplier = 1.0f;
+            if (BaseAbilities == null) BaseAbilities = new DogBaseAbilitiesConfig();
+            if (BaseSkills == null) BaseSkills = new DogBaseSkillsConfig();
         }
 
         public static DogCompanionConfig CreateDefault()

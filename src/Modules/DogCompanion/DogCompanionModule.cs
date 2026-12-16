@@ -9,7 +9,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.0.4"; } }
+        public string Version { get { return "1.1.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -56,13 +56,18 @@ namespace DogCompanion
 
         private static ModContext _context;
         private static DogCompanionConfig _config;
+        private static CompanionStatsSnapshot _blueprintBaseline;
 
         public void Initialize(ModContext context)
         {
             _context = context;
             _config = context.LoadConfig(DogCompanionConfig.CreateDefault);
+            _config.EnsureNestedDefaults();
 
             if (_config.FollowDistance < 1.0f) _config.FollowDistance = 1.0f;
+
+            // Re-save config so existing config.json files automatically get newly added stat fields
+            context.SaveConfig(_config);
 
             UnderrailGameApi api = context.GameApi;
             if (api == null || !api.IsInitialized || api.Companion == null || !api.Companion.IsInitialized)
@@ -127,8 +132,8 @@ namespace DogCompanion
                 postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnDialogActionPostfix"));
 
             context.Logger.Info(string.Format(
-                "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}",
-                _config.DogName, _config.BlueprintPath, _config.FollowDistance, _config.ScaleWithPlayerLevel));
+                "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}, BaseLevel={4}, BaseSkillMultiplier={5:0.00}",
+                _config.DogName, _config.BlueprintPath, _config.FollowDistance, _config.ScaleWithPlayerLevel, _config.BaseLevel, _config.BaseSkillMultiplier));
         }
 
         public void Unload()
@@ -413,6 +418,12 @@ namespace DogCompanion
             object efk = api.GetCharacterFromAspect(amc);
             if (efk != null)
             {
+                // Capture pristine vanilla blueprint stats once before applying custom base stats/scaling
+                if (_blueprintBaseline == null)
+                {
+                    _blueprintBaseline = comp.CaptureBaseStatsSnapshot(efk);
+                }
+
                 comp.SetCharacterName(efk, displayName);
                 if (recruited)
                 {
@@ -427,15 +438,16 @@ namespace DogCompanion
                     comp.SetCharacterPassive(efk, true);
                 }
 
-                if (_config.ScaleWithPlayerLevel)
-                {
-                    int targetLevel = comp.GetPlayerLevel();
-                    comp.ScaleCharacterToLevel(efk, targetLevel, hpRatio);
-                }
-                else
-                {
-                    comp.SetHealthRatio(efk, hpRatio);
-                }
+                int targetLevel = ComputeTargetDogLevel(comp);
+                comp.ApplyCompanionStats(efk, _blueprintBaseline, BuildStatsSpec(), targetLevel, hpRatio);
+
+                string abSummary, skSummary;
+                float curHp, maxHp;
+                comp.GetHealth(efk, out curHp, out maxHp);
+                comp.GetCharacterStatsSummary(efk, out abSummary, out skSummary);
+                _context.Logger.Info(string.Format(
+                    "Configured '{0}': Level={1}, HP={2:0}/{3:0} | {4} | {5}",
+                    displayName, targetLevel, curHp, maxHp, abSummary, skSummary));
             }
 
             comp.AttachDialogAspect(dog, DogCompanionDialogBuilder.DogDialogModelName, DogCompanionDialogBuilder.DogActorId);
@@ -661,9 +673,11 @@ namespace DogCompanion
                 bool following = comp.GetGlobalBool(KeyFollowing, false);
                 bool passive = comp.GetGlobalBool(KeyPassive, false);
 
-                int level = comp.GetPlayerLevel();
+                int level = ComputeTargetDogLevel(comp);
                 int curHp = 100;
                 int maxHp = 100;
+                string abilitiesSummary = string.Empty;
+                string skillsSummary = string.Empty;
 
                 object dog = __2 ?? FindDogInCurrentZone(comp);
                 if (dog != null)
@@ -672,23 +686,25 @@ namespace DogCompanion
                     object efk = api.GetCharacterFromAspect(amc);
                     if (efk != null)
                     {
-                        if (_config.ScaleWithPlayerLevel && comp.GetCharacterLevel(efk) < comp.GetPlayerLevel())
+                        int desiredLevel = ComputeTargetDogLevel(comp);
+                        if (_blueprintBaseline != null && comp.GetCharacterLevel(efk) != desiredLevel)
                         {
                             float cHp, mHp;
                             comp.GetHealth(efk, out cHp, out mHp);
                             float ratio = mHp > 0f ? (cHp / mHp) : 1f;
-                            comp.ScaleCharacterToLevel(efk, comp.GetPlayerLevel(), ratio);
+                            comp.ApplyCompanionStats(efk, _blueprintBaseline, BuildStatsSpec(), desiredLevel, ratio);
                         }
                         level = comp.GetCharacterLevel(efk);
                         float cf, mf;
                         comp.GetHealth(efk, out cf, out mf);
                         curHp = (int)Math.Round(cf);
                         maxHp = (int)Math.Round(mf);
+                        comp.GetCharacterStatsSummary(efk, out abilitiesSummary, out skillsSummary);
                     }
                 }
 
                 object customDialog = DogCompanionDialogBuilder.BuildDogDialog(
-                    comp, _config, recruited, following, passive, level, curHp, maxHp);
+                    comp, _config, recruited, following, passive, level, curHp, maxHp, abilitiesSummary, skillsSummary);
 
                 object ret = comp.StartDialogByModelMethod.Invoke(__instance, new object[]
                 {
@@ -835,9 +851,9 @@ namespace DogCompanion
                     comp.SetCharacterFaction(efk, api.PlayerFactionId, 0);
                     comp.SetCharacterFlag(efk, UnderrailGameApi.VanillaIgnorePlayerFriendlyFireFlag, true);
                     comp.SetCharacterPassive(efk, false);
-                    if (_config.ScaleWithPlayerLevel)
+                    if (_blueprintBaseline != null)
                     {
-                        comp.ScaleCharacterToLevel(efk, comp.GetPlayerLevel(), 1.0f);
+                        comp.ApplyCompanionStats(efk, _blueprintBaseline, BuildStatsSpec(), ComputeTargetDogLevel(comp), 1.0f);
                     }
                 }
                 ApplyAiFollowProperties(comp, dog, true);
@@ -997,6 +1013,31 @@ namespace DogCompanion
             {
                 api.PostCombatLog("The doctor revived and healed " + _config.DogName + "! He is back at your side.", 120, 235, 130);
             }
+        }
+
+        private static int ComputeTargetDogLevel(UnderrailCompanionApi comp)
+        {
+            int baseLevel = _config.BaseLevel < 1 ? 1 : _config.BaseLevel;
+            if (!_config.ScaleWithPlayerLevel)
+            {
+                return baseLevel;
+            }
+            int playerLevel = comp.GetPlayerLevel();
+            return playerLevel > baseLevel ? playerLevel : baseLevel;
+        }
+
+        private static CompanionStatsSpec BuildStatsSpec()
+        {
+            return new CompanionStatsSpec
+            {
+                BaseLevel = _config.BaseLevel,
+                BaseSkillMultiplier = _config.BaseSkillMultiplier,
+                SkillPointsPerLevel = _config.SkillPointsPerLevel,
+                AbilityPointEveryNLevels = _config.AbilityPointEveryNLevels,
+                HealthMultiplier = _config.HealthMultiplier,
+                AbilityOverrides = _config.BaseAbilities != null ? _config.BaseAbilities.ToOverrideDictionary() : null,
+                SkillOverrides = _config.BaseSkills != null ? _config.BaseSkills.ToOverrideDictionary() : null
+            };
         }
 
         private static object FindDogInCurrentZone(UnderrailCompanionApi comp)

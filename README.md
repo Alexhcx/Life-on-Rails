@@ -106,9 +106,9 @@ Adds a recruitable dog companion right outside your quarters at the start of the
 
 **Features:**
 - **Early Recruitment**: Click the stray dog waiting outside your SGS Level 5 quarters to talk and recruit him.
-- **Native Command Dialogue**: Talk to your dog at any time to check his Level/HP/Mode, tell him to **Follow me** or **Wait right here**, toggle **Aggressive / Passive** combat stance, **Pet** him, or **Dismiss** him back to your quarters at SGS Level 5.
+- **Native Command Dialogue**: Talk to your dog at any time to inspect his Level, HP, Abilities (`STR/DEX/AGI/CON/PER`), and effective Skills (`Melee/Dodge/Evasion/Stealth`), tell him to **Follow me** or **Wait right here** (sits cleanly when waiting and stays standing smoothly while following), toggle **Aggressive / Passive** combat stance, **Pet** him, or **Dismiss** him back to your quarters at SGS Level 5.
 - **Cross-Zone Persistence**: Companion state, wait location, and HP are stored directly in Underrail's save-game global properties so they travel cleanly across zones and saves without duplicating entities.
-- **Automatic Level Scaling**: Automatically scales level, physical abilities, combat skills, and Max HP to match the player's level.
+- **Level-1 Baseline, Configurable Stats & Automatic Leveling**: Starts at **Level 1** with **half (`0.5x`) of a normal enemy dog's skills** by default instead of the vanilla enemy dog's Level 4. When added to an existing save (or as you level up), automatically scales up to match the player's level. Base abilities, base skills, HP multiplier, and per-level growth are all customizable in `config.json`.
 - **Non-Permanent Death & Universal Doctor Revival**: If your dog falls in combat, he stays downed until you talk to **any doctor** in the game (e.g., Dr. Pasquale at SGS, Dr. Mordre, Dr. Oliver, Formedicator, etc.) and select `"My dog is hurt! Can you heal him?"` to revive and respawn him at full health beside you (also works to heal an injured dog).
 
 Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config.json`):
@@ -120,6 +120,26 @@ Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config
   "BlueprintPath": "locale\\creatures\\dog",
   "FollowDistance": 2.5,
   "ScaleWithPlayerLevel": true,
+  "BaseLevel": 1,
+  "BaseSkillMultiplier": 0.5,
+  "SkillPointsPerLevel": 5,
+  "AbilityPointEveryNLevels": 4,
+  "HealthMultiplier": 1.0,
+  "BaseAbilities": {
+    "Strength": -1,
+    "Dexterity": -1,
+    "Agility": -1,
+    "Constitution": -1,
+    "Perception": -1,
+    "Will": -1,
+    "Intelligence": -1
+  },
+  "BaseSkills": {
+    "Melee": -1,
+    "Dodge": -1,
+    "Evasion": -1,
+    "Stealth": -1
+  },
   "HealOnZoneTransition": false,
   "ShowCombatLogMessages": true,
   "DoctorHealDialogLine": "My dog is hurt! Can you heal him?"
@@ -130,7 +150,14 @@ Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config
 - **`UnrecruitedName`** *(default `"Stray Dog"`)*: Display name before recruitment outside your SGS Level 5 quarters.
 - **`BlueprintPath`** *(default `"locale\\creatures\\dog"`)*: Underrail entity blueprint path used to spawn the dog.
 - **`FollowDistance`** *(default `2.5`)*: Target tile distance maintained by the `FollowTarget` AI behavior while following the player.
-- **`ScaleWithPlayerLevel`** *(default `true`)*: Automatically scales the dog's level, core physical abilities, combat skills, and Max HP with the player's level.
+- **`ScaleWithPlayerLevel`** *(default `true`)*: Automatically matches the dog's level to the player's level (including when added to an existing mid-game save). When `false`, the dog stays at `BaseLevel`.
+- **`BaseLevel`** *(default `1`)*: Starting level of the dog companion (overrides the vanilla enemy dog blueprint's Level 4).
+- **`BaseSkillMultiplier`** *(default `0.5`)*: Multiplier applied to the vanilla enemy dog's base skills at `BaseLevel` (`0.5` = half of a normal enemy dog's skills).
+- **`SkillPointsPerLevel`** *(default `5`)*: Combat skill points (`Melee`, `Dodge`, `Evasion`, `Stealth`) added per level above `BaseLevel`.
+- **`AbilityPointEveryNLevels`** *(default `4`)*: Adds `+1` to core physical abilities (`Strength`, `Dexterity`, `Agility`, `Constitution`, `Perception`) every N levels above `BaseLevel` (`0` = disabled).
+- **`HealthMultiplier`** *(default `1.0`)*: Multiplier applied to the dog's recalculated Max HP.
+- **`BaseAbilities`**: Optional Level-1 base ability overrides (`-1` keeps the vanilla dog blueprint's value; any value `>= 1` overrides it).
+- **`BaseSkills`**: Optional Level-1 base skill overrides (`-1` uses `round(enemyDogSkill * BaseSkillMultiplier)`; any value `>= 0` sets that exact base skill).
 - **`HealOnZoneTransition`** *(default `false`)*: If `true`, restores the dog to full HP whenever transitioning to a new zone (only while alive; downed dogs still require a doctor).
 - **`ShowCombatLogMessages`** *(default `true`)*: Posts status notifications (recruitment, stance/follow changes, downed warning, doctor revival) to Underrail's combat log.
 - **`DoctorHealDialogLine`** *(default `"My dog is hurt! Can you heal him?"`)*: Dialogue choice text injected into doctor conversations when the dog is injured or downed.
