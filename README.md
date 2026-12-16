@@ -1,4 +1,4 @@
-# Underrail Modular Mod Framework
+# Life on Rails — Underrail Modular Mod Framework
 
 A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for **Underrail** that patches the game at runtime without modifying `underrail.exe`.
 
@@ -12,6 +12,8 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 - `src/Modules/RandomEnemyTargeting/` -> Makes hostile enemies pick their combat target randomly among valid targets instead of always focusing the closest or first target in sight.
 - `build.ps1` -> Compiles the framework, loader, and all modules into `dist/` using Windows' built-in .NET Framework 4.0 `csc.exe`.
 - `install.ps1` -> Deploys `dist/` into your Underrail installation directory while preserving existing user configuration files.
+- `LICENSE` -> GNU General Public License v3.0 (GPL-3.0).
+- `THIRD_PARTY_LICENSES.md` -> Licenses and attributions for bundled libraries (`0Harmony.dll` / MonoMod / Mono.Cecil) and external tools.
 
 ---
 
@@ -297,3 +299,11 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
 
 Runtime and module logs are written to:
 `<UnderrailGameDir>\UnderrailMods\logs\modloader.log`
+
+---
+
+## License & Third-Party Notices
+
+- This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE).
+- Third-party library licenses (including **Harmony** / **MonoMod** / **Mono.Cecil** under the MIT License) and external tool notices (**BepInEx**, **Ghidra**, **.NET Framework**, and **Underrail**) are documented in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+- Underrail is a trademark and copyright of Stygian Software. This project is an unofficial community mod framework and does not distribute any game files or modified game executables.
