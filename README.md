@@ -161,7 +161,15 @@ Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config
   "BaseLevel": 1,
   "BaseHealth": 30,
   "SkillPointsPerLevel": 5,
-  "AbilityPointEveryNLevels": 4,
+  "EnableAbilityPointProgression": true,
+  "AbilityPointOrder": [
+    "Agility",
+    "Agility",
+    "Dexterity",
+    "Dexterity",
+    "Constitution",
+    "Strength"
+  ],
   "HealthMultiplier": 1.0,
   "BaseAbilities": {
     "Strength": 7,
@@ -200,7 +208,8 @@ Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config
 - **`BaseLevel`** *(default `1`)*: Starting level of the dog companion (overrides the vanilla enemy dog blueprint's Level 4).
 - **`BaseHealth`** *(default `30`)*: Base health before Constitution bonuses and player-style per-level health scaling (matches the player's vanilla `30` base health). Uses Underrail's exact player Max HP formula `(BaseHealth + CON * 4 + Level * (4 + 1.2 * CON)) * PlayerDifficultyHealthModifier * HealthMultiplier` (honoring active buffs/debuffs without NPC rounding-to-10). Set to `-1` to fall back to Underrail's vanilla NPC creature health formula.
 - **`SkillPointsPerLevel`** *(default `5`)*: Combat skill points (`Melee`, `Dodge`, `Evasion`, `Stealth`) added per level above `BaseLevel`.
-- **`AbilityPointEveryNLevels`** *(default `4`)*: Adds `+1` to core physical abilities (`Strength`, `Dexterity`, `Agility`, `Constitution`, `Perception`) every N levels above `BaseLevel` (`0` = disabled).
+- **`EnableAbilityPointProgression`** *(default `true`)*: Follows Underrail's standard player rule, granting `+1` base ability point every 4 levels up to Level 24 (at Levels `4`, `8`, `12`, `16`, `20`, and `24` — 6 points total), distributed in `AbilityPointOrder`. Set to `false` to disable ability point gains on level up.
+- **`AbilityPointOrder`** *(default `["Agility", "Agility", "Dexterity", "Dexterity", "Constitution", "Strength"]`)*: Ordered list of abilities that receive the `+1` ability points earned at Levels `4`, `8`, `12`, `16`, `20`, and `24` (accepts full names or 3-letter abbreviations like `"AGI"`, `"DEX"`, `"CON"`, `"STR"`).
 - **`HealthMultiplier`** *(default `1.0`)*: Multiplier applied to the dog's recalculated Max HP.
 - **`BaseAbilities`**: Level-1 base abilities (`-1` falls back to the vanilla dog blueprint's value; any value `>= 1` sets that exact base ability).
 - **`BaseSkills`**: Level-1 base skills (`-1` falls back to the vanilla dog blueprint's value; any value `>= 0` sets that exact base skill).

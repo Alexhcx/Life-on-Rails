@@ -10,7 +10,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.7.1"; } }
+        public string Version { get { return "1.8.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -2081,7 +2081,8 @@ namespace DogCompanion
                 BaseLevel = _config.BaseLevel,
                 BaseHealth = _config.BaseHealth,
                 SkillPointsPerLevel = _config.SkillPointsPerLevel,
-                AbilityPointEveryNLevels = _config.AbilityPointEveryNLevels,
+                EnableAbilityPointProgression = _config.EnableAbilityPointProgression,
+                AbilityPointOrder = _config.AbilityPointOrder,
                 HealthMultiplier = _config.HealthMultiplier,
                 AbilityOverrides = _config.BaseAbilities != null ? _config.BaseAbilities.ToOverrideDictionary() : null,
                 SkillOverrides = _config.BaseSkills != null ? _config.BaseSkills.ToOverrideDictionary() : null
