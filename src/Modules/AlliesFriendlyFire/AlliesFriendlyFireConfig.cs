@@ -54,12 +54,38 @@ namespace AlliesFriendlyFire
         public bool ShowCombatLogWarnings { get; set; }
 
         /// <summary>
-        /// Optional list of faction IDs excluded from this module (keeps vanilla behavior).
+        /// When true, allies shout a random overhead bark when hit by friendly fire.
         /// </summary>
         [DataMember(Order = 8)]
+        public bool ShowAllyBarks { get; set; }
+
+        /// <summary>
+        /// Pool of random overhead barks allies can say when hit by the player.
+        /// </summary>
+        [DataMember(Order = 9)]
+        public List<string> AllyHitBarks { get; set; }
+
+        /// <summary>
+        /// Optional list of faction IDs excluded from this module (keeps vanilla behavior).
+        /// </summary>
+        [DataMember(Order = 10)]
         public List<string> ExcludedFactionIds { get; set; }
 
         public AlliesFriendlyFireConfig()
+        {
+            ApplyDefaults();
+        }
+
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context)
+        {
+            ApplyDefaults();
+            // Leave lists null during deserialization so we can distinguish omitted fields from empty arrays
+            AllyHitBarks = null;
+            ExcludedFactionIds = null;
+        }
+
+        private void ApplyDefaults()
         {
             HitsToTurnHostile = 3;
             OnlyInCombat = true;
@@ -68,7 +94,38 @@ namespace AlliesFriendlyFire
             MinRelationLevel = 3;
             MultiHitCooldownMs = 150;
             ShowCombatLogWarnings = true;
+            ShowAllyBarks = true;
+            AllyHitBarks = CreateDefaultBarks();
             ExcludedFactionIds = new List<string>();
+        }
+
+        public static List<string> CreateDefaultBarks()
+        {
+            return new List<string>
+            {
+                "Hey!",
+                "Stop!",
+                "Are you blind!?",
+                "I will kill you next time!",
+                "Clown!",
+                "Dumbass!!"
+            };
+        }
+
+        public bool EnsureUpgraded()
+        {
+            bool changed = false;
+            if (AllyHitBarks == null)
+            {
+                AllyHitBarks = CreateDefaultBarks();
+                changed = true;
+            }
+            if (ExcludedFactionIds == null)
+            {
+                ExcludedFactionIds = new List<string>();
+                changed = true;
+            }
+            return changed;
         }
 
         public static AlliesFriendlyFireConfig CreateDefault()

@@ -64,6 +64,12 @@ namespace UnderrailModFramework
         private ConstructorInfo _xnaColorRgbCtor;
         private bool _xnaColorCtorUsesInt;
 
+        // Overhead NPC speech / bark API
+        private MethodInfo _amcGetEntityMethod;     // Aspect<c5x>::a8() -> c5x
+        private FieldInfo _entitySpeechAccessorFld; // c5x::u (QuickAspectAccessor<c0s>)
+        private FieldInfo _speechAccessorValueFld;  // QuickAspectAccessor<c0s>::b -> c0s
+        private MethodInfo _speechSpeakMethod;      // c0s::a(string, bool, Color?, Color?)
+
         private readonly ModLogger _logger;
 
         public UnderrailGameApi(Assembly gameAssembly, ModLogger logger)
@@ -167,6 +173,9 @@ namespace UnderrailModFramework
                 // In-game combat log (optional — never fail initialization if UI signature differs)
                 ResolveCombatLog(vrType, a7vType, dliType, Any);
 
+                // Overhead NPC speech / barks (optional — never fail initialization if signature differs)
+                ResolveOverheadSpeech(amcType, Any);
+
                 ValidateRequired("RegisterHostilityMethod", RegisterHostilityMethod);
                 ValidateRequired("StartCombatMethod", StartCombatMethod);
                 ValidateRequired("EndCombatMethod", EndCombatMethod);
@@ -217,6 +226,52 @@ namespace UnderrailModFramework
             catch (Exception ex)
             {
                 _logger.Warn("In-game combat log unavailable: " + ex.Message);
+            }
+        }
+
+        private void ResolveOverheadSpeech(Type amcType, BindingFlags any)
+        {
+            try
+            {
+                Type c5xType = GameAssembly.GetType("c5x", false);
+                Type c0sType = GameAssembly.GetType("c0s", false);
+                if (amcType == null || c5xType == null || c0sType == null) return;
+
+                _amcGetEntityMethod = amcType.GetMethod("a8", any | BindingFlags.FlattenHierarchy, null, Type.EmptyTypes, null);
+                _entitySpeechAccessorFld = c5xType.GetField("u", any);
+                if (_entitySpeechAccessorFld != null)
+                {
+                    _speechAccessorValueFld = _entitySpeechAccessorFld.FieldType.GetField("b", any);
+                }
+
+                foreach (MethodInfo mi in c0sType.GetMethods(any))
+                {
+                    if (mi.Name != "a") continue;
+                    ParameterInfo[] ps = mi.GetParameters();
+                    if (ps.Length == 4 &&
+                        ps[0].ParameterType == typeof(string) &&
+                        ps[1].ParameterType == typeof(bool))
+                    {
+                        _speechSpeakMethod = mi;
+                        break;
+                    }
+                }
+
+                if (_amcGetEntityMethod != null &&
+                    _entitySpeechAccessorFld != null &&
+                    _speechAccessorValueFld != null &&
+                    _speechSpeakMethod != null)
+                {
+                    _logger.Info("Overhead NPC speech API resolved successfully.");
+                }
+                else
+                {
+                    _logger.Warn("Overhead NPC speech API partially unavailable; NPC barks will be skipped.");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("Overhead NPC speech API unavailable: " + ex.Message);
             }
         }
 
@@ -339,6 +394,38 @@ namespace UnderrailModFramework
             if (efk == null || _efkBecomeHostileMethod == null) return;
             object factionMgr = GetFactionManager();
             _efkBecomeHostileMethod.Invoke(efk, new object[] { factionMgr, PlayerFactionId, null, null, true });
+        }
+
+        public bool SpeakOverhead(object amc, string text, bool interruptCurrent = true)
+        {
+            if (amc == null || string.IsNullOrEmpty(text)) return false;
+            if (_amcGetEntityMethod == null ||
+                _entitySpeechAccessorFld == null ||
+                _speechAccessorValueFld == null ||
+                _speechSpeakMethod == null)
+            {
+                return false;
+            }
+
+            try
+            {
+                object entity = _amcGetEntityMethod.Invoke(amc, null);
+                if (entity == null) return false;
+
+                object accessor = _entitySpeechAccessorFld.GetValue(entity);
+                if (accessor == null) return false;
+
+                object speechAspect = _speechAccessorValueFld.GetValue(accessor);
+                if (speechAspect == null) return false;
+
+                object result = _speechSpeakMethod.Invoke(speechAspect, new object[] { text, interruptCurrent, null, null });
+                return result is bool && (bool)result;
+            }
+            catch (Exception ex)
+            {
+                _logger.Warn("Failed to display overhead NPC bark: " + ex.Message);
+                return false;
+            }
         }
 
         public void PostCombatLog(string message, byte r, byte g, byte b)

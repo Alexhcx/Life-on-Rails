@@ -55,7 +55,7 @@ On first launch, the loader creates `UnderrailMods/modules.json`:
 
 ### 1. `AlliesFriendlyFire`
 
-Prevents allied NPCs from immediately turning hostile when accidentally hit by the player during turn-based combat.
+Prevents allied NPCs from immediately turning hostile when accidentally hit by the player during turn-based combat, and makes them shout random overhead barks (such as `"Hey!"`, `"Stop!"`, `"Are you blind!?"`, `"I will kill you next time!"`, `"Clown!"`, and `"Dumbass!!"`).
 
 Configuration file (auto-generated at `UnderrailMods/Modules/AlliesFriendlyFire/config.json`):
 
@@ -68,6 +68,15 @@ Configuration file (auto-generated at `UnderrailMods/Modules/AlliesFriendlyFire/
   "MinRelationLevel": 3,
   "MultiHitCooldownMs": 150,
   "ShowCombatLogWarnings": true,
+  "ShowAllyBarks": true,
+  "AllyHitBarks": [
+    "Hey!",
+    "Stop!",
+    "Are you blind!?",
+    "I will kill you next time!",
+    "Clown!",
+    "Dumbass!!"
+  ],
   "ExcludedFactionIds": []
 }
 ```
@@ -79,6 +88,8 @@ Configuration file (auto-generated at `UnderrailMods/Modules/AlliesFriendlyFire/
 - **`MinRelationLevel`** *(default `3`)*: Minimum relation required to be treated as an ally (`2` = Neutral, `3` = Friendly, `4` = Allied).
 - **`MultiHitCooldownMs`** *(default `150`)*: Debounce window in milliseconds so multi-pellet/burst hits in the same attack count as 1 hit (set `0` to disable).
 - **`ShowCombatLogWarnings`** *(default `true`)*: Displays colored warnings in Underrail's in-game combat log.
+- **`ShowAllyBarks`** *(default `true`)*: Displays a random overhead speech bark above allies when hit by tolerated friendly fire.
+- **`AllyHitBarks`**: Customizable list of random lines allies can shout when hit (avoids repeating the same line back-to-back on the same NPC).
 - **`ExcludedFactionIds`** *(default `[]`)*: Optional list of faction IDs that keep vanilla friendly-fire behavior.
 
 ---
