@@ -1,0 +1,364 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
+using HarmonyLib;
+using UnderrailModFramework;
+
+namespace RandomEnemyTargeting
+{
+    public sealed class RandomEnemyTargetingModule : IUnderrailModule
+    {
+        public string Id { get { return "RandomEnemyTargeting"; } }
+        public string Name { get { return "Random Enemy Targeting"; } }
+        public string Version { get { return "1.0.0"; } }
+        public string Author { get { return "CustomMod"; } }
+        public string Description
+        {
+            get { return "Makes hostile enemies choose their combat target randomly among valid targets instead of always focusing the closest or first target in sight."; }
+        }
+
+        private static ModContext _context;
+        private static RandomEnemyTargetingConfig _config;
+        private static readonly Random _rng = new Random();
+
+        // Tracks combatants who have already had their Turn-1 randomization in the current combat
+        private static readonly HashSet<Guid> _randomizedThisCombat = new HashSet<Guid>();
+        // Tracks combatants queued to re-evaluate their target once at the start of their current turn
+        private static readonly HashSet<Guid> _pendingTurnRetarget = new HashSet<Guid>();
+
+        public void Initialize(ModContext context)
+        {
+            _context = context;
+            _config = context.LoadConfig(RandomEnemyTargetingConfig.CreateDefault);
+            _config.Clamp();
+            context.SaveConfig(_config);
+
+            UnderrailGameApi api = context.GameApi;
+            if (api == null || !api.IsInitialized || api.Ai == null || !api.Ai.IsInitialized)
+            {
+                context.Logger.Error("UnderrailAiApi is not ready; RandomEnemyTargeting patches were not applied.");
+                return;
+            }
+
+            UnderrailAiApi ai = api.Ai;
+
+            context.Harmony.Patch(
+                ai.CombatTurnStartMethod,
+                prefix: new HarmonyMethod(typeof(RandomEnemyTargetingModule), "OnCombatTurnStartPrefix"));
+
+            context.Harmony.Patch(
+                ai.ShouldClearTargetMethod,
+                postfix: new HarmonyMethod(typeof(RandomEnemyTargetingModule), "OnShouldClearTargetPostfix"));
+
+            context.Harmony.Patch(
+                ai.SelectTargetExecuteMethod,
+                prefix: new HarmonyMethod(typeof(RandomEnemyTargetingModule), "OnSelectTargetPrefix"));
+
+            if (api.StartCombatMethod != null)
+            {
+                context.Harmony.Patch(
+                    api.StartCombatMethod,
+                    prefix: new HarmonyMethod(typeof(RandomEnemyTargetingModule), "OnStartCombatPrefix"));
+            }
+
+            if (api.EndCombatMethod != null)
+            {
+                context.Harmony.Patch(
+                    api.EndCombatMethod,
+                    postfix: new HarmonyMethod(typeof(RandomEnemyTargetingModule), "OnCombatOrZoneResetPostfix"));
+            }
+
+            if (api.Companion != null && api.Companion.IsInitialized)
+            {
+                if (api.Companion.ZoneEnterMethod != null)
+                {
+                    context.Harmony.Patch(
+                        api.Companion.ZoneEnterMethod,
+                        postfix: new HarmonyMethod(typeof(RandomEnemyTargetingModule), "OnCombatOrZoneResetPostfix"));
+                }
+
+                if (api.Companion.LoadGameMethod != null)
+                {
+                    context.Harmony.Patch(
+                        api.Companion.LoadGameMethod,
+                        postfix: new HarmonyMethod(typeof(RandomEnemyTargetingModule), "OnCombatOrZoneResetPostfix"));
+                }
+            }
+
+            context.Logger.Info(string.Format(
+                CultureInfo.InvariantCulture,
+                "Patches applied! OnlyHostileToPlayer={0}, PreferVisibleTargets={1}, ReevaluateEachTurn={2} ({3}%), MaxTargetDistance={4:0.#}, RespectScriptedTargets={5}",
+                _config.OnlyHostileToPlayer,
+                _config.PreferVisibleTargets,
+                _config.ReevaluateEachTurn,
+                _config.ReevaluateChancePercent,
+                _config.MaxTargetDistance,
+                _config.RespectScriptedTargets));
+        }
+
+        public void Unload()
+        {
+            _randomizedThisCombat.Clear();
+            _pendingTurnRetarget.Clear();
+            _context = null;
+            _config = null;
+        }
+
+        private static void OnStartCombatPrefix()
+        {
+            try
+            {
+                if (_context == null || _context.GameApi == null) return;
+                // crp::ahn also fires when additional combatants join an already-active combat.
+                // Only wipe combat-wide tracking when transitioning from out-of-combat into combat.
+                if (!_context.GameApi.IsInCombat())
+                {
+                    _randomizedThisCombat.Clear();
+                    _pendingTurnRetarget.Clear();
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static void OnCombatOrZoneResetPostfix()
+        {
+            _randomizedThisCombat.Clear();
+            _pendingTurnRetarget.Clear();
+        }
+
+        /// <summary>
+        /// Prefix on bm6::s() (called once at the start of an NPC's turn before sensors and tactics run).
+        /// Queues eligible enemies for a single target re-evaluation on their first check this turn,
+        /// overriding real-time first-sight lock on Turn 1 and optionally re-rolling on Turns 2+.
+        /// </summary>
+        private static void OnCombatTurnStartPrefix(object __instance)
+        {
+            try
+            {
+                if (_context == null || _config == null || __instance == null) return;
+                UnderrailAiApi ai = _context.GameApi.Ai;
+                if (ai == null || !ai.IsInitialized) return;
+
+                if (_config.OnlyHostileToPlayer && !ai.IsAiHostileToPlayer(__instance))
+                {
+                    return;
+                }
+
+                object entity = ai.GetEntityFromAi(__instance);
+                Guid attackerGuid = ai.GetEntityGuid(entity);
+                if (attackerGuid == Guid.Empty) return;
+
+                if (!_randomizedThisCombat.Contains(attackerGuid))
+                {
+                    // Always randomize on the combatant's first turn so real-time pre-combat targeting
+                    // does not lock them onto whichever ally walked into sight first.
+                    _randomizedThisCombat.Add(attackerGuid);
+                    _pendingTurnRetarget.Add(attackerGuid);
+                }
+                else if (_config.ReevaluateEachTurn && _config.ReevaluateChancePercent > 0)
+                {
+                    if (_config.ReevaluateChancePercent >= 100 || _rng.Next(100) < _config.ReevaluateChancePercent)
+                    {
+                        _pendingTurnRetarget.Add(attackerGuid);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                if (_context != null) _context.Logger.Error("Error in OnCombatTurnStartPrefix: " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Postfix on cf4::a() ("Should clear current PrimaryTarget and re-select?").
+        /// Consumes the once-per-turn retarget flag so the enemy clears its stale target and runs bq1::f7(),
+        /// but only when at least 2 eligible targets exist (so we never needlessly clear a sole target).
+        /// </summary>
+        private static void OnShouldClearTargetPostfix(object __instance, ref bool __result)
+        {
+            try
+            {
+                if (_pendingTurnRetarget.Count == 0 || _context == null || _config == null || __instance == null)
+                {
+                    return;
+                }
+
+                UnderrailAiApi ai = _context.GameApi.Ai;
+                if (ai == null || !ai.IsInitialized) return;
+
+                Guid attackerGuid = ai.GetAttackerGuidFromNode(__instance);
+                if (attackerGuid == Guid.Empty || !_pendingTurnRetarget.Remove(attackerGuid))
+                {
+                    return;
+                }
+
+                // Vanilla already decided to clear and re-select the target.
+                if (__result) return;
+
+                AiTargetEvaluation eval = ai.EvaluateTargetsForNode(__instance);
+                if (eval == null) return;
+
+                if (_config.OnlyHostileToPlayer && !ai.IsCharacterAspectHostileToPlayer(eval.AttackerAmc))
+                {
+                    return;
+                }
+
+                if (_config.RespectScriptedTargets && (eval.HasFixedEnemy || eval.HasPreferredEnemy))
+                {
+                    return;
+                }
+
+                List<AiTargetCandidate> pool = BuildCandidatePool(eval);
+                if (pool.Count >= 2)
+                {
+                    __result = true;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (_context != null) _context.Logger.Error("Error in OnShouldClearTargetPostfix: " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Prefix on bq1::f7() (Underrail's turn-based primary target selector).
+        /// Replaces deterministic closest-target selection with uniform random selection from the highest-priority
+        /// valid target pool while preserving stealth, faction hostility, turret LoS, stasis, force-field, and scripted rules.
+        /// </summary>
+        private static bool OnSelectTargetPrefix(object __instance, ref object __result)
+        {
+            try
+            {
+                if (_context == null || _config == null || __instance == null) return true;
+                UnderrailAiApi ai = _context.GameApi.Ai;
+                if (ai == null || !ai.IsInitialized) return true;
+
+                AiTargetEvaluation eval = ai.EvaluateTargetsForNode(__instance);
+                if (eval == null) return true;
+
+                if (eval.AttackerGuid != Guid.Empty)
+                {
+                    _pendingTurnRetarget.Remove(eval.AttackerGuid);
+                }
+
+                if (_config.OnlyHostileToPlayer && !ai.IsCharacterAspectHostileToPlayer(eval.AttackerAmc))
+                {
+                    return true;
+                }
+
+                if (_config.RespectScriptedTargets && (eval.HasFixedEnemy || eval.HasPreferredEnemy))
+                {
+                    return true;
+                }
+
+                if (eval.VisibleEnemyCount <= 0)
+                {
+                    return true;
+                }
+
+                List<AiTargetCandidate> pool = BuildCandidatePool(eval);
+                if (pool.Count == 0)
+                {
+                    return true;
+                }
+
+                AiTargetCandidate chosen = pool[_rng.Next(pool.Count)];
+                ai.SetPrimaryTarget(eval.AiProps, chosen.TargetAmc);
+                __result = ai.GetSelectTargetSuccessNode(__instance);
+
+                if (_config.DebugLogTargetChoices)
+                {
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < pool.Count; i++)
+                    {
+                        if (i > 0) sb.Append(", ");
+                        sb.AppendFormat(
+                            CultureInfo.InvariantCulture,
+                            "{0} (d={1:0.0}{2})",
+                            pool[i].TargetName,
+                            pool[i].Distance,
+                            pool[i].IsVisible ? ", LoS" : "");
+                    }
+                    _context.Logger.Info(string.Format(
+                        CultureInfo.InvariantCulture,
+                        "{0} randomly targeted '{1}' (d={2:0.0}) from {3} candidate(s): [{4}]",
+                        eval.AttackerName,
+                        chosen.TargetName,
+                        chosen.Distance,
+                        pool.Count,
+                        sb.ToString()));
+                }
+
+                return false;
+            }
+            catch (Exception ex)
+            {
+                if (_context != null) _context.Logger.Error("Error in OnSelectTargetPrefix (falling back to vanilla): " + ex.Message);
+                return true;
+            }
+        }
+
+        private static List<AiTargetCandidate> BuildCandidatePool(AiTargetEvaluation eval)
+        {
+            List<AiTargetCandidate> tier1 = new List<AiTargetCandidate>();
+            List<AiTargetCandidate> tier2 = new List<AiTargetCandidate>();
+            List<AiTargetCandidate> tier3 = new List<AiTargetCandidate>();
+
+            for (int i = 0; i < eval.Candidates.Count; i++)
+            {
+                AiTargetCandidate c = eval.Candidates[i];
+                if (c.IsStasisDeprioritized)
+                {
+                    tier3.Add(c);
+                }
+                else if (c.IsDeprioritized)
+                {
+                    tier2.Add(c);
+                }
+                else
+                {
+                    tier1.Add(c);
+                }
+            }
+
+            List<AiTargetCandidate> pool = tier1.Count > 0
+                ? tier1
+                : (tier2.Count > 0 ? tier2 : tier3);
+
+            if (pool.Count <= 1) return pool;
+
+            if (_config.PreferVisibleTargets)
+            {
+                List<AiTargetCandidate> visiblePool = new List<AiTargetCandidate>();
+                for (int i = 0; i < pool.Count; i++)
+                {
+                    if (pool[i].IsVisible) visiblePool.Add(pool[i]);
+                }
+                if (visiblePool.Count > 0)
+                {
+                    pool = visiblePool;
+                }
+            }
+
+            if (pool.Count <= 1) return pool;
+
+            if (_config.MaxTargetDistance > 0f)
+            {
+                List<AiTargetCandidate> inRangePool = new List<AiTargetCandidate>();
+                for (int i = 0; i < pool.Count; i++)
+                {
+                    if (pool[i].Distance <= _config.MaxTargetDistance) inRangePool.Add(pool[i]);
+                }
+                if (inRangePool.Count > 0)
+                {
+                    pool = inRangePool;
+                }
+            }
+
+            return pool;
+        }
+    }
+}

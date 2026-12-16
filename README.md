@@ -4,11 +4,12 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 ## Project Structure
 
-- `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, and `UnderrailXpApi` (centralized reflection bridge to Underrail's obfuscated internals).
+- `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, and doctor revival.
 - `src/Modules/KillXpThreshold/` -> Configurable minimum player damage percentage (default `25%`) required to earn Classic kill XP when any NPC or companion kills an enemy.
+- `src/Modules/RandomEnemyTargeting/` -> Makes hostile enemies pick their combat target randomly among valid targets instead of always focusing the closest or first target in sight.
 - `build.ps1` -> Compiles the framework, loader, and all modules into `dist/` using Windows' built-in .NET Framework 4.0 `csc.exe`.
 - `install.ps1` -> Deploys `dist/` into your Underrail installation directory while preserving existing user configuration files.
 
@@ -49,7 +50,7 @@ When `UnderrailModLoader.exe` detects a BepInEx installation (`BepInEx.NET.Frame
 - Shares BepInEx's single `0Harmony.dll` (HarmonyX) instance across both BepInEx plugins and all `UnderrailMods` modules (preventing dual-Harmony detour conflicts).
 - Allocates the BepInEx console window when `[Logging.Console] Enabled = true` in `BepInEx/config/BepInEx.cfg`.
 - Chains into BepInEx's preloader and plugin chainloader so `FlippySwitchy` and other BepInEx plugins initialize normally.
-- Loads all enabled `UnderrailMods` modules (`AlliesFriendlyFire`, `DogCompanion`, `KillXpThreshold`) onto the same `underrail.exe` assembly right before the game starts.
+- Loads all enabled `UnderrailMods` modules (`AlliesFriendlyFire`, `DogCompanion`, `KillXpThreshold`, `RandomEnemyTargeting`) onto the same `underrail.exe` assembly right before the game starts.
 
 > To disable BepInEx without deleting its files, set `"EnableBepInEx": false` in `UnderrailMods/modules.json` (or pass `--no-bepinex` to `UnderrailModLoader.exe`).
 
@@ -76,6 +77,11 @@ On first launch, the loader creates `UnderrailMods/modules.json`:
     },
     {
       "Id": "KillXpThreshold",
+      "Enabled": true,
+      "LoadOrder": 100
+    },
+    {
+      "Id": "RandomEnemyTargeting",
       "Enabled": true,
       "LoadOrder": 100
     }
@@ -247,6 +253,37 @@ Configuration file (auto-generated at `UnderrailMods/Modules/KillXpThreshold/con
 - **`MinPlayerDamagePercent`** *(default `25`)*: Minimum percentage (`0` to `100`) of an enemy's Max HP that the player must deal to earn kill XP on NPC or companion kills.
 - **`RequireMinDamageOnPlayerKillingBlow`** *(default `false`)*: When `false`, landing the killing blow yourself always grants XP; when `true`, the minimum damage percentage is enforced even on player killing blows.
 - **`ShowCombatLogMessages`** *(default `true`)*: Displays a combat log message when kill XP is denied due to dealing less than the minimum required damage.
+
+---
+
+### 4. `RandomEnemyTargeting`
+
+Replaces Underrail's deterministic closest/first-in-sight combat target selection with randomized target selection so enemies split pressure unpredictably across you, your companions, and allied NPCs instead of tunnel-visioning whoever is closest or walked into view first.
+
+- **Turn-1 Override & Per-Turn Re-Evaluation**: Overrides any target pre-locked during real-time sighting before combat begins, and optionally re-rolls a random target once at the start of each subsequent enemy turn (committing to that target for the entire turn so enemies never waste AP ping-ponging mid-turn).
+- **Safe Vanilla Rules Preserved**: Never cheats against Stealth (only fully detected targets are eligible), respects faction hostility, stationary turret line-of-sight requirements, Stasis/doppelganger/force-field handling, and scripted `FixedEnemy` / `PreferredEnemy` boss & quest overrides.
+
+Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargeting/config.json`):
+
+```json
+{
+  "OnlyHostileToPlayer": true,
+  "PreferVisibleTargets": true,
+  "ReevaluateEachTurn": true,
+  "ReevaluateChancePercent": 100,
+  "MaxTargetDistance": 0,
+  "RespectScriptedTargets": true,
+  "DebugLogTargetChoices": false
+}
+```
+
+- **`OnlyHostileToPlayer`** *(default `true`)*: Only enemies hostile to the player choose targets randomly (allies and companions keep vanilla closest-target AI). Set `false` to apply random targeting to all AI combatants.
+- **`PreferVisibleTargets`** *(default `true`)*: Picks randomly among currently visible targets (in line of sight) first, falling back to out-of-sight detected targets only if no target is visible.
+- **`ReevaluateEachTurn`** *(default `true`)*: Allows enemies to re-roll their target at the start of each turn (according to `ReevaluateChancePercent`). When `false`, enemies still randomize their initial target on Turn 1 of combat, then stick to that target until it dies or becomes unreachable.
+- **`ReevaluateChancePercent`** *(default `100`)*: Percentage chance (`0` to `100`) on Turns 2+ that an enemy re-rolls its target at turn start when `ReevaluateEachTurn` is `true`.
+- **`MaxTargetDistance`** *(default `0`)*: Optional maximum tile distance for random target selection (`0` = unlimited). If `> 0`, enemies pick randomly among eligible targets within this distance first.
+- **`RespectScriptedTargets`** *(default `true`)*: Honors Underrail's scripted `FixedEnemy` and `PreferredEnemy` AI overrides so quest duels, boss mechanics, and taunts work normally.
+- **`DebugLogTargetChoices`** *(default `false`)*: Logs each enemy's randomized target choice and candidate pool to `modloader.log`.
 
 ---
 
