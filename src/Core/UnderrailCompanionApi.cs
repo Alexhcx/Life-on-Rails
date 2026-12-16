@@ -67,6 +67,7 @@ namespace UnderrailModFramework
         public MethodInfo MountVehicleMethod { get; private set; }         // amc::a(bcx)
         public MethodInfo DisembarkVehicleMethod { get; private set; }     // egp+a::ym(b0b, b0b, Dictionary<string,object>)
         public MethodInfo DismountDreadnoughtMethod { get; private set; }  // ef8+a::ym(b0b, b0b, Dictionary<string,object>)
+        public MethodInfo PlayerDeathEventHandlerMethod { get; private set; } // dgz::cr(f8)
         public MethodInfo DogSitOrBarkCondMethod { get; private set; }     // eqf::e(TimeSpan, double)
         public MethodInfo DogStandOrScratchCondMethod { get; private set; }// eqf::b(TimeSpan, double)
         public MethodInfo FollowTargetStartActionMethod { get; private set; } // aqs::ru(TimeSpan, double)
@@ -226,6 +227,10 @@ namespace UnderrailModFramework
         public bool HasHotkeyApi { get; private set; }
         public bool HasVehicleApi { get; private set; }
         private MethodInfo _efkGetVehicleMethod;       // efk::an() -> bcx
+        private MethodInfo _efkGetGuidMethod;          // efk::be() -> Guid
+        private MethodInfo _aeqGetVictimMethod;        // aeq::h() -> ap9
+        private FieldInfo _ap9FactionField;            // ap9::b (string)
+        private FieldInfo _ap9GuidField;               // ap9::d (Guid)
         private FieldInfo _cbgIsFearedField;           // cbg::i (bool)
         private FieldInfo _cbgIsStunnedField;          // cbg::a (bool)
         private FieldInfo _cbgIsIncapacitatedField;    // cbg::c (bool)
@@ -1128,9 +1133,30 @@ namespace UnderrailModFramework
                     MountVehicleMethod != null &&
                     DisembarkVehicleMethod != null;
 
+                // 5. Player-death event handler guard (dgz::cr(f8) triggers Game Over on ANY death in "player" faction)
+                Type dgzType = _gameAsm.GetType("dgz", false);
+                Type f8Type = _gameAsm.GetType("f8", false);
+                Type aeqType = _gameAsm.GetType("aeq", false);
+                Type ap9Type = _gameAsm.GetType("ap9", false);
+                _efkGetGuidMethod = efkType.GetMethod("be", any, null, Type.EmptyTypes, null);
+                if (dgzType != null && f8Type != null)
+                {
+                    PlayerDeathEventHandlerMethod = dgzType.GetMethod("cr", any, null, new[] { f8Type }, null);
+                }
+                if (aeqType != null)
+                {
+                    _aeqGetVictimMethod = aeqType.GetMethod("h", anyFlat, null, Type.EmptyTypes, null);
+                }
+                if (ap9Type != null)
+                {
+                    _ap9FactionField = ap9Type.GetField("b", any);
+                    _ap9GuidField = ap9Type.GetField("d", any);
+                }
+
                 _logger.Info(string.Format(
-                    "Companion survival APIs resolved: Fear={0}, CombatRetreat={1}, Hotkey={2}, Vehicle={3}.",
-                    HasFearApi, HasCombatRetreatApi, HasHotkeyApi, HasVehicleApi));
+                    "Companion survival APIs resolved: Fear={0}, CombatRetreat={1}, Hotkey={2}, Vehicle={3}, PlayerDeathGuard={4}.",
+                    HasFearApi, HasCombatRetreatApi, HasHotkeyApi, HasVehicleApi,
+                    PlayerDeathEventHandlerMethod != null && _efkGetGuidMethod != null && _aeqGetVictimMethod != null && _ap9GuidField != null));
             }
             catch (Exception ex)
             {
@@ -1301,6 +1327,37 @@ namespace UnderrailModFramework
             if (world == null) return false;
             object playerChar = _worldGetPlayerCharMethod.Invoke(world, null);
             return IsCharacterInVehicle(playerChar);
+        }
+
+        /// <summary>
+        /// Checks whether an f8 CharacterDied event belongs to a non-player character in the "player" faction
+        /// (such as a recruited companion). Vanilla dgz::cr(f8) only compares FactionId == "player",
+        /// which would falsely trigger player death / Game Over when a companion dies.
+        /// </summary>
+        public bool IsNonPlayerDeathInPlayerFaction(object f8Event)
+        {
+            if (f8Event == null || _aeqGetVictimMethod == null || _ap9FactionField == null || _ap9GuidField == null || _efkGetGuidMethod == null)
+            {
+                return false;
+            }
+
+            object victim = _aeqGetVictimMethod.Invoke(f8Event, null);
+            if (victim == null) return false;
+
+            string victimFaction = _ap9FactionField.GetValue(victim) as string;
+            if (!string.Equals(victimFaction, "player", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            object world = GetWorldState();
+            if (world == null) return false;
+            object playerChar = _worldGetPlayerCharMethod.Invoke(world, null);
+            if (playerChar == null) return false;
+
+            Guid victimGuid = (Guid)_ap9GuidField.GetValue(victim);
+            Guid playerGuid = (Guid)_efkGetGuidMethod.Invoke(playerChar, null);
+            return victimGuid != playerGuid;
         }
 
         /// <summary>
