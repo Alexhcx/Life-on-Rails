@@ -10,7 +10,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.7.0"; } }
+        public string Version { get { return "1.7.1"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -87,6 +87,8 @@ namespace DogCompanion
         // Persistent loot pack container state
         private static readonly object DogPackOwnerToken = new object();
         private static object _activeDogPackDcw;
+        private static object _lastSpawnedDogEfk;
+        private static Guid _lastSpawnedDogCharGuid;
         private static DateTime _lastPackOverweightLogUtc = DateTime.MinValue;
 
         private const float RetreatStayDistanceTiles = 2.2f;
@@ -255,6 +257,13 @@ namespace DogCompanion
                     comp.ItemTransferMethod,
                     prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnItemTransferPrefix"),
                     postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnItemTransferPostfix"));
+            }
+
+            if (comp.GenerateDeathLootMethod != null)
+            {
+                context.Harmony.Patch(
+                    comp.GenerateDeathLootMethod,
+                    postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnGenerateDeathLootPostfix"));
             }
 
             context.Logger.Info(string.Format(
@@ -651,6 +660,19 @@ namespace DogCompanion
                 }
 
                 _activeDogEfk = efk;
+                _lastSpawnedDogEfk = efk;
+                _lastSpawnedDogCharGuid = comp.GetCharacterGuid(efk);
+
+                // Strip any vanilla enemy dog blueprint loot (e.g. Dog Leather, Raw Meat) so our companion
+                // never drops creature farm loot; only items from his own pack will drop if he dies.
+                object dogVanillaInv = comp.GetCharacterInventory(efk);
+                int strippedItems = comp.ClearInventory(dogVanillaInv);
+                if (strippedItems > 0)
+                {
+                    _context.Logger.Info(string.Format(
+                        "Stripped {0} vanilla blueprint loot item(s) from companion '{1}'.",
+                        strippedItems, displayName));
+                }
 
                 int targetLevel = ComputeTargetDogLevel(comp);
                 comp.ApplyCompanionStats(efk, _blueprintBaseline, BuildStatsSpec(), targetLevel, hpRatio);
@@ -1783,6 +1805,53 @@ namespace DogCompanion
             catch (Exception ex)
             {
                 _context.Logger.Error("Error in OnItemTransferPostfix (dog pack title refresh).", ex);
+            }
+        }
+
+        private static void OnGenerateDeathLootPostfix(object __0, System.Collections.IList __result)
+        {
+            if (_context == null || _config == null || __0 == null || __result == null) return;
+            try
+            {
+                UnderrailCompanionApi comp = _context.GameApi.Companion;
+                bool isOurDog = ReferenceEquals(__0, _lastSpawnedDogEfk);
+                if (!isOurDog && _lastSpawnedDogCharGuid != Guid.Empty)
+                {
+                    isOurDog = comp.GetCharacterGuid(__0) == _lastSpawnedDogCharGuid;
+                }
+                if (!isOurDog) return;
+
+                // Always suppress vanilla enemy dog drops (Dog Leather, Raw Meat, etc.)
+                __result.Clear();
+
+                int droppedCount = 0;
+                if (_config.EnableDogPack && comp.HasContainerPackApi)
+                {
+                    object packDcw = comp.GetGlobalInventoryIfExists(KeyDogPack);
+                    if (packDcw != null)
+                    {
+                        // Move items from the dog's pack onto his corpse/remains so they can be recovered
+                        // without any duplication when he is later revived at a doctor.
+                        droppedCount = comp.MoveInventoryItemsToList(packDcw, __result);
+                    }
+                }
+
+                if (droppedCount > 0)
+                {
+                    _context.Logger.Info(string.Format(
+                        "Companion '{0}' dropped {1} item stack(s) from his pack onto his corpse (vanilla creature loot suppressed).",
+                        _config.DogName, droppedCount));
+                }
+                else
+                {
+                    _context.Logger.Info(string.Format(
+                        "Companion '{0}' dropped no loot on death (pack was empty; vanilla creature loot suppressed).",
+                        _config.DogName));
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnGenerateDeathLootPostfix.", ex);
             }
         }
 
