@@ -4,10 +4,11 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 ## Project Structure
 
-- `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, and `UnderrailCompanionApi` (centralized reflection bridge to Underrail's obfuscated internals).
+- `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, and `UnderrailXpApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe`, discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, and doctor revival.
+- `src/Modules/KillXpThreshold/` -> Configurable minimum player damage percentage (default `25%`) required to earn Classic kill XP when any NPC or companion kills an enemy.
 - `build.ps1` -> Compiles the framework, loader, and all modules into `dist/` using Windows' built-in .NET Framework 4.0 `csc.exe`.
 - `install.ps1` -> Deploys `dist/` into your Underrail installation directory while preserving existing user configuration files.
 
@@ -45,6 +46,11 @@ On first launch, the loader creates `UnderrailMods/modules.json`:
     },
     {
       "Id": "DogCompanion",
+      "Enabled": true,
+      "LoadOrder": 100
+    },
+    {
+      "Id": "KillXpThreshold",
       "Enabled": true,
       "LoadOrder": 100
     }
@@ -161,6 +167,29 @@ Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config
 - **`HealOnZoneTransition`** *(default `false`)*: If `true`, restores the dog to full HP whenever transitioning to a new zone (only while alive; downed dogs still require a doctor).
 - **`ShowCombatLogMessages`** *(default `true`)*: Posts status notifications (recruitment, stance/follow changes, downed warning, doctor revival) to Underrail's combat log.
 - **`DoctorHealDialogLine`** *(default `"My dog is hurt! Can you heal him?"`)*: Dialogue choice text injected into doctor conversations when the dog is injured or downed.
+
+---
+
+### 3. `KillXpThreshold`
+
+Tracks actual HP damage dealt by the player to each enemy and enforces a configurable minimum damage threshold (default **`25%`** of the enemy's Max HP) to earn **Classic XP** when any NPC or companion (including the dog companion) lands the killing blow. (Does not affect **Oddity** XP mode.)
+
+- If any **NPC** (guard, ally, turret, etc.) lands the killing blow and the player dealt `>= MinPlayerDamagePercent` of the enemy's Max HP, the player receives Underrail's full native kill XP (with Intelligence bonus and Level Up VFX/SFX).
+- If a **companion** (such as the dog companion) or any other NPC lands the killing blow and the player dealt `< MinPlayerDamagePercent`, no kill XP is awarded.
+
+Configuration file (auto-generated at `UnderrailMods/Modules/KillXpThreshold/config.json`):
+
+```json
+{
+  "MinPlayerDamagePercent": 25,
+  "RequireMinDamageOnPlayerKillingBlow": false,
+  "ShowCombatLogMessages": true
+}
+```
+
+- **`MinPlayerDamagePercent`** *(default `25`)*: Minimum percentage (`0` to `100`) of an enemy's Max HP that the player must deal to earn kill XP on NPC or companion kills.
+- **`RequireMinDamageOnPlayerKillingBlow`** *(default `false`)*: When `false`, landing the killing blow yourself always grants XP; when `true`, the minimum damage percentage is enforced even on player killing blows.
+- **`ShowCombatLogMessages`** *(default `true`)*: Displays a combat log message when kill XP is denied due to dealing less than the minimum required damage.
 
 ---
 
