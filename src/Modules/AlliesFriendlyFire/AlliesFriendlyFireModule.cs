@@ -10,7 +10,7 @@ namespace AlliesFriendlyFire
     {
         public string Id { get { return "AlliesFriendlyFire"; } }
         public string Name { get { return "Allies Friendly Fire Tolerance"; } }
-        public string Version { get { return "1.0.0"; } }
+        public string Version { get { return "1.1.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -21,6 +21,7 @@ namespace AlliesFriendlyFire
         {
             public int Hits;
             public DateTime LastHitUtc;
+            public int LastBarkIndex = -1;
             public string VictimName;
             public string VictimFactionId;
             public object AttackerAmc;
@@ -36,6 +37,7 @@ namespace AlliesFriendlyFire
 
         private static readonly object StateLock = new object();
         private static readonly Dictionary<Guid, AllyHitState> HitsByNpc = new Dictionary<Guid, AllyHitState>();
+        private static readonly Random BarkRng = new Random();
 
         private static ModContext _context;
         private static AlliesFriendlyFireConfig _config;
@@ -48,8 +50,13 @@ namespace AlliesFriendlyFire
             _context = context;
             _config = context.LoadConfig(AlliesFriendlyFireConfig.CreateDefault);
 
-            if (_config.HitsToTurnHostile < 1) _config.HitsToTurnHostile = 1;
-            if (_config.MultiHitCooldownMs < 0) _config.MultiHitCooldownMs = 0;
+            bool configUpdated = _config.EnsureUpgraded();
+            if (_config.HitsToTurnHostile < 1) { _config.HitsToTurnHostile = 1; configUpdated = true; }
+            if (_config.MultiHitCooldownMs < 0) { _config.MultiHitCooldownMs = 0; configUpdated = true; }
+            if (configUpdated)
+            {
+                context.SaveConfig(_config);
+            }
 
             UnderrailGameApi api = context.GameApi;
             if (api == null || !api.IsInitialized)
@@ -74,13 +81,15 @@ namespace AlliesFriendlyFire
             context.Harmony.Patch(api.CharacterDieMethod, postfix: diePostfix);
 
             context.Logger.Info(string.Format(
-                "Patches applied! HitsToTurnHostile={0}, OnlyInCombat={1}, ResetOnCombatEnd={2}, HostileOnKill={3}, MinRelationLevel={4}, MultiHitCooldownMs={5}",
+                "Patches applied! HitsToTurnHostile={0}, OnlyInCombat={1}, ResetOnCombatEnd={2}, HostileOnKill={3}, MinRelationLevel={4}, MultiHitCooldownMs={5}, ShowAllyBarks={6} ({7} lines)",
                 _config.HitsToTurnHostile,
                 _config.OnlyInCombat,
                 _config.ResetOnCombatEnd,
                 _config.HostileOnKill,
                 _config.MinRelationLevel,
-                _config.MultiHitCooldownMs));
+                _config.MultiHitCooldownMs,
+                _config.ShowAllyBarks,
+                _config.AllyHitBarks != null ? _config.AllyHitBarks.Count : 0));
         }
 
         public void Unload()
@@ -104,6 +113,44 @@ namespace AlliesFriendlyFire
             {
                 _context.Logger.Info("Friendly-fire counters reset (" + cleared + " NPC(s), reason: " + reason + ").");
             }
+        }
+
+        private static string PickRandomBark(AllyHitState state)
+        {
+            if (_config == null || _config.AllyHitBarks == null || _config.AllyHitBarks.Count == 0)
+            {
+                return null;
+            }
+
+            var validIndices = new List<int>(_config.AllyHitBarks.Count);
+            for (int i = 0; i < _config.AllyHitBarks.Count; i++)
+            {
+                if (!string.IsNullOrEmpty(_config.AllyHitBarks[i]))
+                {
+                    validIndices.Add(i);
+                }
+            }
+            if (validIndices.Count == 0) return null;
+
+            int chosenIndex;
+            if (validIndices.Count == 1)
+            {
+                chosenIndex = validIndices[0];
+            }
+            else
+            {
+                // Avoid repeating the same bark twice in a row on the same ally
+                int pick;
+                do
+                {
+                    pick = validIndices[BarkRng.Next(validIndices.Count)];
+                }
+                while (pick == state.LastBarkIndex);
+                chosenIndex = pick;
+            }
+
+            state.LastBarkIndex = chosenIndex;
+            return _config.AllyHitBarks[chosenIndex];
         }
 
         private static bool IsFactionExcluded(string factionId)
@@ -216,6 +263,7 @@ namespace AlliesFriendlyFire
                 DateTime now = DateTime.UtcNow;
                 int currentHits;
                 bool debounced = false;
+                string selectedBark = null;
 
                 lock (StateLock)
                 {
@@ -236,6 +284,10 @@ namespace AlliesFriendlyFire
                     {
                         state.Hits++;
                         state.LastHitUtc = now;
+                        if (_config.ShowAllyBarks && state.Hits < _config.HitsToTurnHostile)
+                        {
+                            selectedBark = PickRandomBark(state);
+                        }
                     }
 
                     state.VictimName = victimName;
@@ -286,6 +338,14 @@ namespace AlliesFriendlyFire
                     _context.Logger.Info(string.Format(
                         "Friendly-fire hit tolerated on '{0}' (faction '{1}', relation={2}): {3}/{4} ({5} remaining).",
                         victimName, victimFaction, relation, currentHits, _config.HitsToTurnHostile, remaining));
+
+                    if (!string.IsNullOrEmpty(selectedBark))
+                    {
+                        if (api.SpeakOverhead(__1, selectedBark, true))
+                        {
+                            _context.Logger.Info(string.Format("Ally '{0}' barked: \"{1}\"", victimName, selectedBark));
+                        }
+                    }
 
                     if (_config.ShowCombatLogWarnings)
                     {
