@@ -283,7 +283,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
 - **`ReevaluateChancePercent`** *(default `25`)*: Percentage chance (`0` to `100`) on Turns 2+ that an enemy re-rolls its target at turn start when `ReevaluateEachTurn` is `true`.
 - **`MaxTargetDistance`** *(default `0`)*: Optional maximum tile distance for random target selection (`0` = unlimited). If `> 0`, enemies pick randomly among eligible targets within this distance first.
 - **`RespectScriptedTargets`** *(default `true`)*: Honors Underrail's scripted `FixedEnemy` and `PreferredEnemy` AI overrides so quest duels, boss mechanics, and taunts work normally.
-- **`DebugLogTargetChoices`** *(default `false`)*: Logs each enemy's randomized target choice and candidate pool to `modloader.log`.
+- **`DebugLogTargetChoices`** *(default `false`)*: Logs each enemy's randomized target choice and candidate pool to both Underrail's in-game combat log and `modloader.log`.
 
 ---
 

@@ -52,7 +52,7 @@ namespace UnderrailModFramework
         // Harmony hook target methods
         public MethodInfo SelectTargetExecuteMethod { get; private set; }  // bq1::f7() -> abg
         public MethodInfo ShouldClearTargetMethod { get; private set; }    // cf4::a() -> bool
-        public MethodInfo CombatTurnStartMethod { get; private set; }      // bm6::s() -> bool
+        public MethodInfo CombatTurnStartMethod { get; private set; }      // bm6::u() -> bool (called every turn from crp::f())
 
         private readonly UnderrailGameApi _gameApi;
         private readonly Assembly _gameAsm;
@@ -159,7 +159,7 @@ namespace UnderrailModFramework
                 // Hook targets
                 SelectTargetExecuteMethod = bq1Type.GetMethod("f7", Any, null, Type.EmptyTypes, null);
                 ShouldClearTargetMethod = cf4Type.GetMethod("a", Any, null, Type.EmptyTypes, null);
-                CombatTurnStartMethod = bm6Type.GetMethod("s", Any, null, Type.EmptyTypes, null);
+                CombatTurnStartMethod = bm6Type.GetMethod("u", Any, null, Type.EmptyTypes, null);
 
                 // PropertyCollection
                 _propsHasPropMethod = propColType.GetMethod("HasProperty", Any, null, new[] { typeof(string) }, null);
@@ -229,7 +229,7 @@ namespace UnderrailModFramework
 
                 Req("bq1::f7()", SelectTargetExecuteMethod);
                 Req("cf4::a()", ShouldClearTargetMethod);
-                Req("bm6::s()", CombatTurnStartMethod);
+                Req("bm6::u()", CombatTurnStartMethod);
                 Req("PropertyCollection::HasProperty", _propsHasPropMethod);
                 Req("PropertyCollection::get_Item", _propsGetItemMethod);
                 Req("abg::b()", _abgGetTacticMethod);
@@ -355,6 +355,14 @@ namespace UnderrailModFramework
             if (bm6Props == null) return null;
             object bzv = _bzvCtor.Invoke(new object[] { bm6Props });
             return _bzvGetPrimaryTargetMeth.Invoke(bzv, null);
+        }
+
+        public Guid GetCurrentPrimaryTargetGuid(object bm6Props)
+        {
+            object targetAmc = GetCurrentPrimaryTarget(bm6Props);
+            if (targetAmc == null) return Guid.Empty;
+            object targetEntity = _amcGetEntityMethod.Invoke(targetAmc, null);
+            return GetEntityGuid(targetEntity);
         }
 
         public void SetPrimaryTarget(object bm6Props, object targetAmc)
