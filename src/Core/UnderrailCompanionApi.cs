@@ -129,7 +129,9 @@ namespace UnderrailModFramework
         private MethodInfo _pdGetChildrenMethod;       // pd::g() -> List<c96>
         private MethodInfo _pdAddChildMethod;          // pd::a(c96)
         private ConstructorInfo _aqsCtor;              // aqs::.ctor(string)
+        private FieldInfo _aqsMarginField;             // aqs::b (float)
         private FieldInfo _c96PriorityField;           // c96::c (float)
+        private MethodInfo _c96GetNameMethod;          // c96::j() -> string
         private MethodInfo _bm6GetEntityMethod;        // Aspect<c5x>::a8()
 
         // Dialog aspect & DialogModel
@@ -359,7 +361,9 @@ namespace UnderrailModFramework
                 _pdGetChildrenMethod = _pdType.GetMethod("g", Any, null, Type.EmptyTypes, null);
                 _pdAddChildMethod = _pdType.GetMethod("a", Any, null, new[] { _c96Type }, null);
                 _aqsCtor = _aqsType.GetConstructor(Any, null, new[] { typeof(string) }, null);
+                _aqsMarginField = _aqsType.GetField("b", Any);
                 _c96PriorityField = _c96Type.GetField("c", Any);
+                _c96GetNameMethod = _c96Type.GetMethod("j", Any, null, Type.EmptyTypes, null);
 
                 // Dialog aspect & DialogModel
                 _bn5Ctor = _bn5Type.GetConstructor(Any, null, new[] { _c5xType }, null);
@@ -921,30 +925,65 @@ namespace UnderrailModFramework
         }
 
         /// <summary>
-        /// Injects Heavy Duty's native FollowTarget (aqs) behavior node into any creature's AI tree (pd).
+        /// Injects Heavy Duty's native FollowTarget (aqs) behavior node into any creature's AI tree (pd),
+        /// tunes its priority/hysteresis above dog Standing/Sitting (0.60f) and below CombatNearEnemies (1.0f),
+        /// and optionally strips IdleMovement so the companion stays obediently near the player instead of wandering off.
         /// </summary>
-        public bool InjectFollowTargetBehavior(object bm6, float priority = 0.52f)
+        public bool InjectFollowTargetBehavior(object bm6, float priority = 0.85f, float margin = 0.5f, bool stripIdleWander = true)
         {
             if (bm6 == null) return false;
             object behavior = _bm6BehaviorField.GetValue(bm6);
             if (behavior == null || !_pdType.IsInstanceOfType(behavior)) return false;
 
-            IEnumerable children = _pdGetChildrenMethod.Invoke(behavior, null) as IEnumerable;
+            if (stripIdleWander)
+            {
+                StripIdleMovementNodes(behavior);
+            }
+
+            IList children = _pdGetChildrenMethod.Invoke(behavior, null) as IList;
             if (children != null)
             {
-                foreach (object node in children)
+                for (int i = 0; i < children.Count; i++)
                 {
+                    object node = children[i];
                     if (_aqsType.IsInstanceOfType(node))
                     {
-                        return true; // Already injected
+                        _c96PriorityField.SetValue(node, priority);
+                        if (_aqsMarginField != null) _aqsMarginField.SetValue(node, margin);
+                        return true;
                     }
                 }
             }
 
             object followNode = _aqsCtor.Invoke(new object[] { "FollowTarget" });
             _c96PriorityField.SetValue(followNode, priority);
+            if (_aqsMarginField != null) _aqsMarginField.SetValue(followNode, margin);
             _pdAddChildMethod.Invoke(behavior, new object[] { followNode });
             return true;
+        }
+
+        private void StripIdleMovementNodes(object pdNode)
+        {
+            if (pdNode == null || !_pdType.IsInstanceOfType(pdNode) || _c96GetNameMethod == null) return;
+            IList children = _pdGetChildrenMethod.Invoke(pdNode, null) as IList;
+            if (children == null) return;
+
+            for (int i = children.Count - 1; i >= 0; i--)
+            {
+                object child = children[i];
+                if (child == null) continue;
+                string name = _c96GetNameMethod.Invoke(child, null) as string;
+                if (string.Equals(name, "IdleMovement", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "IdleMoveToTile", StringComparison.OrdinalIgnoreCase))
+                {
+                    children.RemoveAt(i);
+                    continue;
+                }
+                if (_pdType.IsInstanceOfType(child))
+                {
+                    StripIdleMovementNodes(child);
+                }
+            }
         }
 
         // --- Native In-Memory DialogModel (azm) Helpers ---
