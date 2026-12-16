@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using HarmonyLib;
 using UnderrailModFramework;
@@ -26,6 +27,12 @@ namespace UnderrailModLoader
         private static bool _bepDryRun;
         private static bool _bepModulesInitialized;
         private static Harmony _bepBridgeHarmony;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool AllocConsole();
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr GetConsoleWindow();
 
         [STAThread]
         private static int Main(string[] args)
@@ -334,6 +341,14 @@ namespace UnderrailModLoader
                 AppDomain.CurrentDomain.AssemblyResolve += localHandler;
             }
 
+            // 1b. Allocate a Windows console window if BepInEx's [Logging.Console] Enabled = true.
+            // BepInEx.NET.Framework.Launcher.exe is a console-subsystem exe so PreloaderMain calls
+            // ConsoleManager.Initialize(alreadyActive: true, true) assuming a console already exists.
+            if (!dryRun)
+            {
+                TryAllocateBepInExConsole(bepCoreAsm, logger);
+            }
+
             // 2. Now safe to attach our HarmonyX postfix to AssemblyFixes.Execute (fires right after BepInEx loads plugins)
             _bepBridgeHarmony = new Harmony("underrail.modloader.bepinex.bridge");
             _bepBridgeHarmony.Patch(
@@ -391,6 +406,42 @@ namespace UnderrailModLoader
         private static bool OnDryRunSkipGameEntryPrefix()
         {
             return false;
+        }
+
+        private static void TryAllocateBepInExConsole(Assembly bepCoreAsm, ModLogger logger)
+        {
+            try
+            {
+                bool consoleEnabled = true;
+                Type consoleMgrType = bepCoreAsm.GetType("BepInEx.ConsoleManager", false);
+                if (consoleMgrType != null)
+                {
+                    PropertyInfo enabledProp = consoleMgrType.GetProperty(
+                        "ConsoleEnabled",
+                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+                    if (enabledProp != null)
+                    {
+                        object val = enabledProp.GetValue(null, null);
+                        if (val is bool) consoleEnabled = (bool)val;
+                    }
+                }
+
+                if (consoleEnabled && GetConsoleWindow() == IntPtr.Zero)
+                {
+                    if (AllocConsole())
+                    {
+                        var stdOut = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
+                        Console.SetOut(stdOut);
+                        var stdErr = new StreamWriter(Console.OpenStandardError()) { AutoFlush = true };
+                        Console.SetError(stdErr);
+                        logger.Info("Allocated BepInEx console window ([Logging.Console] Enabled=true).");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Warn("Could not allocate BepInEx console window: " + ex.Message);
+            }
         }
 
         private static void InitializeFrameworkAndModules(
