@@ -19,6 +19,8 @@ namespace UnderrailModFramework
         public MethodInfo ZoneExitMethod { get; private set; }             // d6f::arr(bool)
         public MethodInfo LoadGameMethod { get; private set; }             // d6f::ari(string, bool)
         public MethodInfo AiCreateBehaviorMethod { get; private set; }     // bm6::h()
+        public MethodInfo DogSitOrBarkCondMethod { get; private set; }     // eqf::e(TimeSpan, double)
+        public MethodInfo DogStandOrScratchCondMethod { get; private set; }// eqf::b(TimeSpan, double)
         public MethodInfo StartDialogByNameMethod { get; private set; }    // dka::amu(...)
         public MethodInfo StartDialogByModelMethod { get; private set; }   // dka::amv(...)
         public MethodInfo DialogExecuteActionsMethod { get; private set; } // dzc::b(bq8, bq8)
@@ -123,7 +125,7 @@ namespace UnderrailModFramework
         private MethodInfo _bvGetCurMethod;            // IBoundVariable<float>::zo()
         private MethodInfo _bvSetCurMethod;            // IBoundVariable<float>::zp(float)
 
-        // AI / FollowTarget
+        // AI / FollowTarget / Dog Pose
         private FieldInfo _bm6BehaviorField;           // bm6::b (el7)
         private MethodInfo _bm6GetPropsMethod;         // bm6::y6() -> PropertyCollection
         private MethodInfo _pdGetChildrenMethod;       // pd::g() -> List<c96>
@@ -132,7 +134,15 @@ namespace UnderrailModFramework
         private FieldInfo _aqsMarginField;             // aqs::b (float)
         private FieldInfo _c96PriorityField;           // c96::c (float)
         private MethodInfo _c96GetNameMethod;          // c96::j() -> string
+        private MethodInfo _c96GetAiMethod;            // c96::lu() -> bm6
         private MethodInfo _bm6GetEntityMethod;        // Aspect<c5x>::a8()
+        private FieldInfo _amcIdleStateField;          // amc::ap (Nullable<CharacterState>)
+        private FieldInfo _amcIdleFrameField;          // amc::aq (Nullable<int>)
+        private Type _characterStateEnumType;          // TimelapseVertigo.Playfield.Locale.CharacterState
+        private MethodInfo _entityGetAspectNyMethod;   // b0b::GetAspect<ny>()
+        private ConstructorInfo _e4tCtor;              // e4t::.ctor(amc, CharacterState, int, int, int?, int)
+        private MethodInfo _nyEnqueueMethod;           // ny::a(cst, atp, bool, bool)
+        private Type _atpEnumType;
 
         // Dialog aspect & DialogModel
         private ConstructorInfo _bn5Ctor;              // bn5::.ctor(c5x)
@@ -227,6 +237,12 @@ namespace UnderrailModFramework
                 ZoneExitMethod = d6fType.GetMethod("arr", Any, null, new[] { typeof(bool) }, null);
                 LoadGameMethod = d6fType.GetMethod("ari", Any, null, new[] { typeof(string), typeof(bool) }, null);
                 AiCreateBehaviorMethod = _bm6Type.GetMethod("h", Any, null, Type.EmptyTypes, null);
+                Type eqfType = _gameAsm.GetType("eqf", false);
+                if (eqfType != null)
+                {
+                    DogSitOrBarkCondMethod = eqfType.GetMethod("e", Any, null, new[] { typeof(TimeSpan), typeof(double) }, null);
+                    DogStandOrScratchCondMethod = eqfType.GetMethod("b", Any, null, new[] { typeof(TimeSpan), typeof(double) }, null);
+                }
                 foreach (MethodInfo mi in dkaType.GetMethods(Any))
                 {
                     ParameterInfo[] ps = mi.GetParameters();
@@ -307,6 +323,25 @@ namespace UnderrailModFramework
                 _entityGetAspectBm6Method = getAspectGen.MakeGenericMethod(_bm6Type);
                 _entityGetAspectJ7Method = getAspectGen.MakeGenericMethod(_j7Type);
                 _entityGetAspectC0sMethod = getAspectGen.MakeGenericMethod(_c0sType);
+                Type nyType = _gameAsm.GetType("ny", false);
+                Type e4tType = _gameAsm.GetType("e4t", false);
+                if (nyType != null)
+                {
+                    _entityGetAspectNyMethod = getAspectGen.MakeGenericMethod(nyType);
+                    foreach (MethodInfo mi in nyType.GetMethods(Any))
+                    {
+                        if (mi.Name == "a" && mi.GetParameters().Length == 4)
+                        {
+                            ParameterInfo[] ps = mi.GetParameters();
+                            if (ps[2].ParameterType == typeof(bool) && ps[3].ParameterType == typeof(bool))
+                            {
+                                _nyEnqueueMethod = mi;
+                                _atpEnumType = ps[1].ParameterType;
+                                break;
+                            }
+                        }
+                    }
+                }
 
                 // Blueprint & tile placement
                 _playfieldGetBpLibMethod = d6jType.GetMethod("dv", Any, null, Type.EmptyTypes, null);
@@ -364,6 +399,20 @@ namespace UnderrailModFramework
                 _aqsMarginField = _aqsType.GetField("b", Any);
                 _c96PriorityField = _c96Type.GetField("c", Any);
                 _c96GetNameMethod = _c96Type.GetMethod("j", Any, null, Type.EmptyTypes, null);
+                _c96GetAiMethod = _c96Type.GetMethod("lu", AnyFlat, null, Type.EmptyTypes, null);
+                _amcIdleStateField = amcType.GetField("ap", Any);
+                _amcIdleFrameField = amcType.GetField("aq", Any);
+                if (_amcIdleStateField != null)
+                {
+                    _characterStateEnumType = Nullable.GetUnderlyingType(_amcIdleStateField.FieldType);
+                }
+                if (e4tType != null && _characterStateEnumType != null)
+                {
+                    _e4tCtor = e4tType.GetConstructor(Any, null, new[]
+                    {
+                        amcType, _characterStateEnumType, typeof(int), typeof(int), typeof(int?), typeof(int)
+                    }, null);
+                }
 
                 // Dialog aspect & DialogModel
                 _bn5Ctor = _bn5Type.GetConstructor(Any, null, new[] { _c5xType }, null);
@@ -591,6 +640,66 @@ namespace UnderrailModFramework
         public object GetEntityFromAi(object bm6)
         {
             return bm6 != null ? _bm6GetEntityMethod.Invoke(bm6, null) : null;
+        }
+
+        public object GetEntityFromBehavior(object behaviorNode)
+        {
+            if (behaviorNode == null || _c96GetAiMethod == null) return null;
+            object bm6 = _c96GetAiMethod.Invoke(behaviorNode, null);
+            return GetEntityFromAi(bm6);
+        }
+
+        /// <summary>
+        /// Sets or clears Underrail's native dog sitting idle pose (amc::ap = CharacterState(103), amc::aq = 5),
+        /// and optionally queues the native sit-down (103) or stand-up (104) transition animation.
+        /// </summary>
+        public void SetDogSittingPose(object entity, bool sitting, bool playTransitionAnim = false)
+        {
+            if (entity == null || _amcIdleStateField == null || _amcIdleFrameField == null) return;
+            object amc = GetAmcAspect(entity);
+            if (amc == null) return;
+
+            bool wasSitting = _amcIdleStateField.GetValue(amc) != null;
+
+            if (sitting)
+            {
+                if (_characterStateEnumType != null)
+                {
+                    _amcIdleStateField.SetValue(amc, Enum.ToObject(_characterStateEnumType, 103));
+                }
+                _amcIdleFrameField.SetValue(amc, (int?)5);
+            }
+            else
+            {
+                _amcIdleStateField.SetValue(amc, null);
+                _amcIdleFrameField.SetValue(amc, null);
+            }
+
+            if (playTransitionAnim && wasSitting != sitting &&
+                _e4tCtor != null && _entityGetAspectNyMethod != null && _nyEnqueueMethod != null &&
+                _characterStateEnumType != null && _atpEnumType != null)
+            {
+                try
+                {
+                    object ny = _entityGetAspectNyMethod.Invoke(entity, null);
+                    if (ny != null)
+                    {
+                        int stateCode = sitting ? 103 : 104;
+                        object animAction = _e4tCtor.Invoke(new object[]
+                        {
+                            amc, Enum.ToObject(_characterStateEnumType, stateCode), 100, 0, null, 1
+                        });
+                        _nyEnqueueMethod.Invoke(ny, new object[]
+                        {
+                            animAction, Enum.ToObject(_atpEnumType, 0), true, false
+                        });
+                    }
+                }
+                catch
+                {
+                    // Pose fields are already updated; animation playback is purely visual.
+                }
+            }
         }
 
         public bool FindWaypoint(object zone, string waypointName, out object area, out object position)

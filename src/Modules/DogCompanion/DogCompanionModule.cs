@@ -9,7 +9,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.0.2"; } }
+        public string Version { get { return "1.0.3"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -87,6 +87,20 @@ namespace DogCompanion
             context.Harmony.Patch(
                 comp.AiCreateBehaviorMethod,
                 postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnAiCreateBehaviorPostfix"));
+
+            if (comp.DogSitOrBarkCondMethod != null)
+            {
+                context.Harmony.Patch(
+                    comp.DogSitOrBarkCondMethod,
+                    prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnDogSitOrBarkCondPrefix"));
+            }
+
+            if (comp.DogStandOrScratchCondMethod != null)
+            {
+                context.Harmony.Patch(
+                    comp.DogStandOrScratchCondMethod,
+                    prefix: new HarmonyMethod(typeof(DogCompanionModule), "OnDogStandOrScratchCondPrefix"));
+            }
 
             context.Harmony.Patch(
                 api.CharacterDieMethod,
@@ -441,17 +455,21 @@ namespace DogCompanion
             object props = comp.GetAiProperties(bm6);
             if (props == null) return;
 
+            bool inWorld = comp.GetEntityArea(dog) != null;
             if (shouldFollow)
             {
                 comp.SetProperty(props, AiPropFollowTarget, "player");
                 comp.SetProperty(props, AiPropFollowDistance, _config.FollowDistance);
                 comp.SetProperty(props, AiPropDogForceStand, true);
-                comp.RemoveProperty(props, AiPropDogState);
+                comp.SetProperty(props, AiPropDogState, "stand");
+                comp.SetDogSittingPose(dog, false, inWorld);
             }
             else
             {
                 comp.RemoveProperty(props, AiPropFollowTarget);
                 comp.RemoveProperty(props, AiPropDogForceStand);
+                comp.SetProperty(props, AiPropDogState, "sit");
+                comp.SetDogSittingPose(dog, true, inWorld);
             }
         }
 
@@ -500,6 +518,49 @@ namespace DogCompanion
             {
                 _context.Logger.Error("Error in OnAiCreateBehaviorPostfix.", ex);
             }
+        }
+
+        private static bool OnDogSitOrBarkCondPrefix(object __instance, ref bool __result)
+        {
+            if (_context == null || __instance == null) return true;
+            try
+            {
+                UnderrailCompanionApi comp = _context.GameApi.Companion;
+                object entity = comp.GetEntityFromBehavior(__instance);
+                if (entity != null && comp.GetEntityGuid(entity) == DogEntityGuid)
+                {
+                    // Prevent random Sit-or-Bark cycles so the dog never sits while following
+                    // and stays cleanly seated when told to wait.
+                    __result = false;
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnDogSitOrBarkCondPrefix.", ex);
+            }
+            return true;
+        }
+
+        private static bool OnDogStandOrScratchCondPrefix(object __instance, ref bool __result)
+        {
+            if (_context == null || __instance == null) return true;
+            try
+            {
+                UnderrailCompanionApi comp = _context.GameApi.Companion;
+                object entity = comp.GetEntityFromBehavior(__instance);
+                if (entity != null && comp.GetEntityGuid(entity) == DogEntityGuid)
+                {
+                    // Keep the dog peacefully seated while waiting instead of randomly standing up.
+                    __result = false;
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnDogStandOrScratchCondPrefix.", ex);
+            }
+            return true;
         }
 
         // --- Companion Death Hook (Non-Permanent, Doctor Revival) ---
