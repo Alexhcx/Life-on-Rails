@@ -270,7 +270,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
   "OnlyHostileToPlayer": true,
   "PreferVisibleTargets": true,
   "ReevaluateEachTurn": true,
-  "ReevaluateChancePercent": 100,
+  "ReevaluateChancePercent": 25,
   "MaxTargetDistance": 0,
   "RespectScriptedTargets": true,
   "DebugLogTargetChoices": false
@@ -280,7 +280,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
 - **`OnlyHostileToPlayer`** *(default `true`)*: Only enemies hostile to the player choose targets randomly (allies and companions keep vanilla closest-target AI). Set `false` to apply random targeting to all AI combatants.
 - **`PreferVisibleTargets`** *(default `true`)*: Picks randomly among currently visible targets (in line of sight) first, falling back to out-of-sight detected targets only if no target is visible.
 - **`ReevaluateEachTurn`** *(default `true`)*: Allows enemies to re-roll their target at the start of each turn (according to `ReevaluateChancePercent`). When `false`, enemies still randomize their initial target on Turn 1 of combat, then stick to that target until it dies or becomes unreachable.
-- **`ReevaluateChancePercent`** *(default `100`)*: Percentage chance (`0` to `100`) on Turns 2+ that an enemy re-rolls its target at turn start when `ReevaluateEachTurn` is `true`.
+- **`ReevaluateChancePercent`** *(default `25`)*: Percentage chance (`0` to `100`) on Turns 2+ that an enemy re-rolls its target at turn start when `ReevaluateEachTurn` is `true`.
 - **`MaxTargetDistance`** *(default `0`)*: Optional maximum tile distance for random target selection (`0` = unlimited). If `> 0`, enemies pick randomly among eligible targets within this distance first.
 - **`RespectScriptedTargets`** *(default `true`)*: Honors Underrail's scripted `FixedEnemy` and `PreferredEnemy` AI overrides so quest duels, boss mechanics, and taunts work normally.
 - **`DebugLogTargetChoices`** *(default `false`)*: Logs each enemy's randomized target choice and candidate pool to `modloader.log`.
