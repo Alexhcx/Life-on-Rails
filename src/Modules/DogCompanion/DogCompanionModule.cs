@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using HarmonyLib;
 using UnderrailModFramework;
 
@@ -9,7 +10,7 @@ namespace DogCompanion
     {
         public string Id { get { return "DogCompanion"; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.3.0"; } }
+        public string Version { get { return "1.4.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -20,6 +21,7 @@ namespace DogCompanion
         private static readonly Guid DogEntityGuid = new Guid("7c2f4e1a-9b3d-4c8e-a1f2-6d5e8b0c3a41");
 
         private const string StartingZoneName = "StationAlpha-Level5";
+        private const string GauntletReceptionZoneName = "cc13";
         private static readonly string[] StartingWaypoints =
         {
             "global:ezra:outside",
@@ -65,6 +67,13 @@ namespace DogCompanion
         private static bool _dogPanickedThisCombat;
         private static bool _dogRetreatActive;
         private static bool _retreatMoveIssuedThisTurn;
+
+        // Cached Gauntlet reception (cc13) position when leaving cc13 into the Gauntlet
+        private static bool _hasLastGauntletReceptionPos;
+        private static string _lastGauntletReceptionArea;
+        private static float _lastGauntletReceptionX;
+        private static float _lastGauntletReceptionY;
+        private static float _lastGauntletReceptionZ;
 
         private const float RetreatStayDistanceTiles = 2.2f;
 
@@ -146,6 +155,28 @@ namespace DogCompanion
                     postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnCombatStateResetPostfix"));
             }
 
+            if (comp.HasVehicleApi)
+            {
+                if (comp.MountVehicleMethod != null)
+                {
+                    context.Harmony.Patch(
+                        comp.MountVehicleMethod,
+                        postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnMountVehiclePostfix"));
+                }
+                if (comp.DisembarkVehicleMethod != null)
+                {
+                    context.Harmony.Patch(
+                        comp.DisembarkVehicleMethod,
+                        postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnDisembarkVehiclePostfix"));
+                }
+                if (comp.DismountDreadnoughtMethod != null)
+                {
+                    context.Harmony.Patch(
+                        comp.DismountDreadnoughtMethod,
+                        postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnDisembarkVehiclePostfix"));
+                }
+            }
+
             if (comp.DogSitOrBarkCondMethod != null)
             {
                 context.Harmony.Patch(
@@ -210,7 +241,28 @@ namespace DogCompanion
                 object zone = comp.GetCurrentZone();
                 if (zone == null) return;
 
+                string currentZoneName = comp.GetCurrentZoneName();
                 List<object> dogs = comp.FindEntitiesByGuid(zone, DogEntityGuid);
+
+                // Cache reception position when leaving the Core City Gauntlet building (cc13)
+                // so if the next zone is a Gauntlet competition map, the dog waits right in the reception.
+                if (__0 && string.Equals(currentZoneName, GauntletReceptionZoneName, StringComparison.OrdinalIgnoreCase))
+                {
+                    object anchor = dogs.Count > 0 ? dogs[0] : comp.GetPlayerEntity();
+                    object anchorArea = comp.GetEntityArea(anchor);
+                    object anchorPos = comp.GetEntityPosition(anchor);
+                    if (anchorArea != null && anchorPos != null)
+                    {
+                        float rx, ry, rz;
+                        comp.ReadVector3(anchorPos, out rx, out ry, out rz);
+                        _lastGauntletReceptionArea = comp.GetEntityName(anchorArea);
+                        _lastGauntletReceptionX = rx;
+                        _lastGauntletReceptionY = ry;
+                        _lastGauntletReceptionZ = rz;
+                        _hasLastGauntletReceptionPos = true;
+                    }
+                }
+
                 if (dogs.Count == 0) return;
 
                 bool recruited = comp.GetGlobalBool(KeyRecruited, false);
@@ -311,6 +363,50 @@ namespace DogCompanion
                     return;
                 }
 
+                // Prevent the dog from entering the Core City Gauntlet competition;
+                // switch him to Waiting mode at the Gauntlet building reception (cc13).
+                if (IsGauntletCompetitionZone(zoneName))
+                {
+                    _activeDogAi = null;
+                    _lastSyncedPlayerStealth = null;
+                    if (recruited && following)
+                    {
+                        comp.SetGlobalBool(KeyFollowing, false);
+                        _dogFollowing = false;
+                        comp.SetGlobalString(KeyWaitZone, GauntletReceptionZoneName);
+                        if (_hasLastGauntletReceptionPos && !string.IsNullOrEmpty(_lastGauntletReceptionArea))
+                        {
+                            comp.SetGlobalString(KeyWaitArea, _lastGauntletReceptionArea);
+                            comp.SetGlobalFloat(KeyWaitX, _lastGauntletReceptionX);
+                            comp.SetGlobalFloat(KeyWaitY, _lastGauntletReceptionY);
+                            comp.SetGlobalFloat(KeyWaitZ, _lastGauntletReceptionZ);
+                        }
+                        else
+                        {
+                            comp.SetGlobalString(KeyWaitArea, string.Empty);
+                            comp.SetGlobalFloat(KeyWaitX, -1f);
+                            comp.SetGlobalFloat(KeyWaitY, -1f);
+                            comp.SetGlobalFloat(KeyWaitZ, 0f);
+                        }
+
+                        _context.Logger.Info(string.Format(
+                            "Entered Gauntlet competition zone '{0}'; switched '{1}' to Waiting mode at Gauntlet reception ({2}).",
+                            zoneName, _config.DogName, GauntletReceptionZoneName));
+
+                        if (_config.ShowCombatLogMessages)
+                        {
+                            api.PostCombatLog(
+                                string.Format("{0} cannot enter the Gauntlet and is waiting for you at the Gauntlet reception.", _config.DogName),
+                                220, 210, 150);
+                        }
+                    }
+                    else
+                    {
+                        _context.Logger.Info("Gauntlet competition zone '" + zoneName + "': dog will not spawn inside the Gauntlet.");
+                    }
+                    return;
+                }
+
                 float hpRatio = _config.HealOnZoneTransition
                     ? 1.0f
                     : (savedHpFromExisting > 0f ? savedHpFromExisting : comp.GetGlobalFloat(KeyHpRatio, 1.0f));
@@ -347,6 +443,17 @@ namespace DogCompanion
 
                 if (following)
                 {
+                    if (comp.IsPlayerInVehicle())
+                    {
+                        _activeDogAi = null;
+                        _dogFollowing = true;
+                        _lastSyncedPlayerStealth = null;
+                        _context.Logger.Info(string.Format(
+                            "Player is riding a vehicle in '{0}'; keeping '{1}' despawned until disembark.",
+                            zoneName, _config.DogName));
+                        return;
+                    }
+
                     object player = comp.GetPlayerEntity();
                     object playerArea = comp.GetEntityArea(player);
                     object playerPos = comp.GetEntityPosition(player);
@@ -910,6 +1017,130 @@ namespace DogCompanion
                 _context.Logger.Error("Error in OnAiCombatUpdatePrefix (combat retreat).", ex);
                 return true;
             }
+        }
+
+        // --- Vehicle (Jet Ski) Mount & Disembark Hooks ---
+
+        private static void OnMountVehiclePostfix(object __instance)
+        {
+            if (_context == null || _config == null || __instance == null) return;
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+                if (!comp.HasVehicleApi) return;
+
+                object player = comp.GetPlayerEntity();
+                object playerAmc = comp.GetAmcAspect(player);
+                if (playerAmc == null || !ReferenceEquals(__instance, playerAmc)) return;
+                if (!comp.IsPlayerInVehicle()) return;
+
+                if (!comp.GetGlobalBool(KeyRecruited, false) || !comp.GetGlobalBool(KeyFollowing, false)) return;
+
+                object zone = comp.GetCurrentZone();
+                if (zone == null) return;
+
+                List<object> dogs = comp.FindEntitiesByGuid(zone, DogEntityGuid);
+                if (dogs.Count == 0) return;
+
+                for (int i = 0; i < dogs.Count; i++)
+                {
+                    object dog = dogs[i];
+                    if (i == 0)
+                    {
+                        object dogAmc = comp.GetAmcAspect(dog);
+                        object dogEfk = api.GetCharacterFromAspect(dogAmc);
+                        if (dogEfk != null && !api.IsCharacterDead(dogEfk))
+                        {
+                            float curHp, maxHp;
+                            comp.GetHealth(dogEfk, out curHp, out maxHp);
+                            if (maxHp > 0f)
+                            {
+                                comp.SetGlobalFloat(KeyHpRatio, curHp / maxHp);
+                            }
+                        }
+                    }
+                    comp.DespawnEntity(dog);
+                }
+
+                _activeDogAi = null;
+                _lastSyncedPlayerStealth = null;
+                _dogRetreatActive = false;
+                _retreatMoveIssuedThisTurn = false;
+
+                _context.Logger.Info("Player boarded a vehicle; despawned companion '" + _config.DogName + "' until disembark.");
+                if (_config.ShowCombatLogMessages)
+                {
+                    api.PostCombatLog(_config.DogName + " stays clear while you ride your vehicle.", 180, 220, 255);
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnMountVehiclePostfix.", ex);
+            }
+        }
+
+        private static void OnDisembarkVehiclePostfix()
+        {
+            if (_context == null || _config == null) return;
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+                if (!comp.HasVehicleApi || comp.IsPlayerInVehicle()) return;
+
+                if (!comp.GetGlobalBool(KeyRecruited, false) ||
+                    !comp.GetGlobalBool(KeyFollowing, false) ||
+                    comp.GetGlobalBool(KeyDowned, false))
+                {
+                    return;
+                }
+
+                string zoneName = comp.GetCurrentZoneName();
+                if (IsGauntletCompetitionZone(zoneName)) return;
+
+                if (FindDogInCurrentZone(comp) != null) return;
+
+                object player = comp.GetPlayerEntity();
+                object playerArea = comp.GetEntityArea(player);
+                object playerPos = comp.GetEntityPosition(player);
+                if (playerArea == null || playerPos == null) return;
+
+                bool passive = comp.GetGlobalBool(KeyPassive, false);
+                float hpRatio = comp.GetGlobalFloat(KeyHpRatio, 1.0f);
+                if (hpRatio <= 0f || hpRatio > 1f) hpRatio = 1.0f;
+
+                object spawned = SpawnAndConfigureDog(api, comp, playerArea, playerPos, true, true, passive, hpRatio);
+                if (spawned != null)
+                {
+                    _context.Logger.Info("Player disembarked vehicle; respawned companion '" + _config.DogName + "' beside player in " + zoneName + ".");
+                    if (_config.ShowCombatLogMessages)
+                    {
+                        api.PostCombatLog(_config.DogName + " is back at your side.", 180, 220, 255);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnDisembarkVehiclePostfix.", ex);
+            }
+        }
+
+        private static bool IsGauntletCompetitionZone(string zoneName)
+        {
+            if (string.IsNullOrEmpty(zoneName)) return false;
+            if (string.Equals(zoneName, "cc_enterGauntlet", StringComparison.OrdinalIgnoreCase)) return true;
+            if (string.Equals(zoneName, "cc_gfin", StringComparison.OrdinalIgnoreCase)) return true;
+
+            if (zoneName.Length > 4 && zoneName.StartsWith("cc_g", StringComparison.OrdinalIgnoreCase))
+            {
+                int mapNumber;
+                if (int.TryParse(zoneName.Substring(4), NumberStyles.Integer, CultureInfo.InvariantCulture, out mapNumber))
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static bool OnDogSitOrBarkCondPrefix(object __instance, ref bool __result)

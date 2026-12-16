@@ -64,6 +64,9 @@ namespace UnderrailModFramework
         public MethodInfo AiUpdateTickMethod { get; private set; }         // bm6::a(TimeSpan, TimeSpan)
         public MethodInfo AiCombatUpdateMethod { get; private set; }       // bm6::b(eds)
         public MethodInfo PlayfieldKeyDownMethod { get; private set; }     // dka::a(object, ane)
+        public MethodInfo MountVehicleMethod { get; private set; }         // amc::a(bcx)
+        public MethodInfo DisembarkVehicleMethod { get; private set; }     // egp+a::ym(b0b, b0b, Dictionary<string,object>)
+        public MethodInfo DismountDreadnoughtMethod { get; private set; }  // ef8+a::ym(b0b, b0b, Dictionary<string,object>)
         public MethodInfo DogSitOrBarkCondMethod { get; private set; }     // eqf::e(TimeSpan, double)
         public MethodInfo DogStandOrScratchCondMethod { get; private set; }// eqf::b(TimeSpan, double)
         public MethodInfo FollowTargetStartActionMethod { get; private set; } // aqs::ru(TimeSpan, double)
@@ -217,10 +220,12 @@ namespace UnderrailModFramework
         private MethodInfo _avCanExecuteMethod;        // av::yw() -> bool
         private MethodInfo _cpExecuteAbilityMethod;    // cp::a(bl6, c5x, bool) -> aty
 
-        // Fear (Panic Mode), Combat Retreat AI, and Hotkey API
+        // Fear (Panic Mode), Combat Retreat AI, Hotkey, and Vehicle API
         public bool HasFearApi { get; private set; }
         public bool HasCombatRetreatApi { get; private set; }
         public bool HasHotkeyApi { get; private set; }
+        public bool HasVehicleApi { get; private set; }
+        private MethodInfo _efkGetVehicleMethod;       // efk::an() -> bcx
         private FieldInfo _cbgIsFearedField;           // cbg::i (bool)
         private FieldInfo _cbgIsStunnedField;          // cbg::a (bool)
         private FieldInfo _cbgIsIncapacitatedField;    // cbg::c (bool)
@@ -537,9 +542,9 @@ namespace UnderrailModFramework
                     }, null);
                 }
 
-                // Stealth sync API
+                // Stealth sync, survival, and vehicle APIs
                 ResolveStealthSymbols(efkType, amcType, Any);
-                ResolveFearRetreatAndHotkeySymbols(bpoType, efkType, dkaType, genericGetService, Any, AnyFlat);
+                ResolveFearRetreatAndHotkeySymbols(bpoType, efkType, amcType, dkaType, genericGetService, Any, AnyFlat);
 
                 // Dialog aspect & DialogModel
                 _bn5Ctor = _bn5Type.GetConstructor(Any, null, new[] { _c5xType }, null);
@@ -981,6 +986,7 @@ namespace UnderrailModFramework
         private void ResolveFearRetreatAndHotkeySymbols(
             Type bpoType,
             Type efkType,
+            Type amcType,
             Type dkaType,
             MethodInfo genericGetService,
             BindingFlags any,
@@ -1099,9 +1105,32 @@ namespace UnderrailModFramework
                     PlayfieldKeyDownMethod != null &&
                     _aneKeyField != null;
 
+                // 4. Vehicle / Jet Ski mount & dismount API (efk::an -> bcx, amc::a(bcx), egp+a::ym, ef8+a::ym)
+                Type bcxType = _gameAsm.GetType("bcx", false);
+                Type egpNestedType = _gameAsm.GetType("egp+a", false);
+                Type ef8NestedType = _gameAsm.GetType("ef8+a", false);
+                _efkGetVehicleMethod = efkType.GetMethod("an", any, null, Type.EmptyTypes, null);
+                if (bcxType != null && amcType != null)
+                {
+                    MountVehicleMethod = amcType.GetMethod("a", any, null, new[] { bcxType }, null);
+                }
+                if (egpNestedType != null)
+                {
+                    DisembarkVehicleMethod = egpNestedType.GetMethod("ym", any, null, new[] { _b0bType, _b0bType, typeof(Dictionary<string, object>) }, null);
+                }
+                if (ef8NestedType != null)
+                {
+                    DismountDreadnoughtMethod = ef8NestedType.GetMethod("ym", any, null, new[] { _b0bType, _b0bType, typeof(Dictionary<string, object>) }, null);
+                }
+
+                HasVehicleApi =
+                    _efkGetVehicleMethod != null &&
+                    MountVehicleMethod != null &&
+                    DisembarkVehicleMethod != null;
+
                 _logger.Info(string.Format(
-                    "Companion survival APIs resolved: Fear={0}, CombatRetreat={1}, Hotkey={2}.",
-                    HasFearApi, HasCombatRetreatApi, HasHotkeyApi));
+                    "Companion survival APIs resolved: Fear={0}, CombatRetreat={1}, Hotkey={2}, Vehicle={3}.",
+                    HasFearApi, HasCombatRetreatApi, HasHotkeyApi, HasVehicleApi));
             }
             catch (Exception ex)
             {
@@ -1257,6 +1286,21 @@ namespace UnderrailModFramework
                 }
             }
             return !string.IsNullOrEmpty(keyName);
+        }
+
+        public bool IsCharacterInVehicle(object efk)
+        {
+            if (efk == null || _efkGetVehicleMethod == null) return false;
+            return _efkGetVehicleMethod.Invoke(efk, null) != null;
+        }
+
+        public bool IsPlayerInVehicle()
+        {
+            if (_efkGetVehicleMethod == null) return false;
+            object world = GetWorldState();
+            if (world == null) return false;
+            object playerChar = _worldGetPlayerCharMethod.Invoke(world, null);
+            return IsCharacterInVehicle(playerChar);
         }
 
         /// <summary>
