@@ -37,6 +37,16 @@ namespace UnderrailModFramework
         public float HealthMultiplier { get; set; }
         public Dictionary<string, int> AbilityOverrides { get; set; }
         public Dictionary<string, int> SkillOverrides { get; set; }
+        /// <summary>
+        /// Optional set of skill names that grow by SkillPointsPerLevel each level.
+        /// When null, defaults to { Melee, Dodge, Evasion, Stealth } for backward compatibility.
+        /// </summary>
+        public HashSet<string> ScalingSkills { get; set; }
+        /// <summary>
+        /// When true and SkillOverrides is provided, skills not present in SkillOverrides are zeroed
+        /// instead of keeping the vanilla blueprint's values.
+        /// </summary>
+        public bool ZeroUnlistedSkills { get; set; }
 
         public CompanionStatsSpec()
         {
@@ -799,6 +809,21 @@ namespace UnderrailModFramework
         public void SetGlobalFloat(string key, float value)
         {
             SetProperty(GetGlobalProperties(), key, value);
+        }
+
+        public object GetGlobalObject(string key)
+        {
+            return GetProperty(GetGlobalProperties(), key);
+        }
+
+        public void SetGlobalObject(string key, object value)
+        {
+            SetProperty(GetGlobalProperties(), key, value);
+        }
+
+        public void RemoveGlobalProperty(string key)
+        {
+            RemoveProperty(GetGlobalProperties(), key);
         }
 
         // --- Player & Entity Helpers ---
@@ -2291,18 +2316,30 @@ namespace UnderrailModFramework
                     {
                         baseSkillAtLvl1 = overrideVal;
                     }
+                    else if (spec.ZeroUnlistedSkills && spec.SkillOverrides != null)
+                    {
+                        baseSkillAtLvl1 = 0;
+                    }
                     else
                     {
                         baseSkillAtLvl1 = rawBase;
                     }
 
-                    bool isCombatSkill =
-                        skName.Equals("Melee", StringComparison.OrdinalIgnoreCase) ||
-                        skName.Equals("Dodge", StringComparison.OrdinalIgnoreCase) ||
-                        skName.Equals("Evasion", StringComparison.OrdinalIgnoreCase) ||
-                        skName.Equals("Stealth", StringComparison.OrdinalIgnoreCase);
+                    bool isScalingSkill;
+                    if (spec.ScalingSkills != null)
+                    {
+                        isScalingSkill = spec.ScalingSkills.Contains(skName);
+                    }
+                    else
+                    {
+                        isScalingSkill =
+                            skName.Equals("Melee", StringComparison.OrdinalIgnoreCase) ||
+                            skName.Equals("Dodge", StringComparison.OrdinalIgnoreCase) ||
+                            skName.Equals("Evasion", StringComparison.OrdinalIgnoreCase) ||
+                            skName.Equals("Stealth", StringComparison.OrdinalIgnoreCase);
+                    }
 
-                    int finalBase = isCombatSkill ? (baseSkillAtLvl1 + skillBonus) : baseSkillAtLvl1;
+                    int finalBase = isScalingSkill ? (baseSkillAtLvl1 + skillBonus) : baseSkillAtLvl1;
                     if (finalBase < 0) finalBase = 0;
 
                     _statSetBaseMethod.Invoke(sk, new object[] { finalBase });
@@ -2526,6 +2563,68 @@ namespace UnderrailModFramework
                 FormatSkillStat("Dodge", "Dodge", skBaseMap, skEffMap),
                 FormatSkillStat("Evasion", "Evasion", skBaseMap, skEffMap),
                 FormatSkillStat("Stealth", "Stealth", skBaseMap, skEffMap));
+        }
+
+        public void GetCharacterStatsSummary(object efk, IList<string> skillNames, out string abilitiesLine, out string skillsLine)
+        {
+            abilitiesLine = string.Empty;
+            skillsLine = string.Empty;
+            if (efk == null) return;
+
+            var abBaseMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var abEffMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            object abilities = _efkGetBaseAbilitiesMethod.Invoke(efk, null);
+            IEnumerable abList = abilities != null ? _bn2GetListMethod.Invoke(abilities, null) as IEnumerable : null;
+            if (abList != null)
+            {
+                foreach (object ab in abList)
+                {
+                    string name = _toGetNameMethod.Invoke(ab, null) as string;
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        abBaseMap[name] = (int)_statGetBaseMethod.Invoke(ab, null);
+                        abEffMap[name] = (int)_statGetModMethod.Invoke(ab, null);
+                    }
+                }
+            }
+
+            var skBaseMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var skEffMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            object skills = _efkSkillsField.GetValue(efk);
+            IEnumerable skList = skills != null ? _echGetListMethod.Invoke(skills, null) as IEnumerable : null;
+            if (skList != null)
+            {
+                foreach (object sk in skList)
+                {
+                    string name = _csnGetNameMethod.Invoke(sk, null) as string;
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        skBaseMap[name] = (int)_statGetBaseMethod.Invoke(sk, null);
+                        skEffMap[name] = (int)_statGetModMethod.Invoke(sk, null);
+                    }
+                }
+            }
+
+            abilitiesLine = string.Format("{0} | {1} | {2} | {3} | {4} | {5} | {6}",
+                FormatAbilityStat("STR", "Strength", abBaseMap, abEffMap),
+                FormatAbilityStat("DEX", "Dexterity", abBaseMap, abEffMap),
+                FormatAbilityStat("AGI", "Agility", abBaseMap, abEffMap),
+                FormatAbilityStat("CON", "Constitution", abBaseMap, abEffMap),
+                FormatAbilityStat("PER", "Perception", abBaseMap, abEffMap),
+                FormatAbilityStat("WIL", "Will", abBaseMap, abEffMap),
+                FormatAbilityStat("INT", "Intelligence", abBaseMap, abEffMap));
+
+            var parts = new List<string>();
+            if (skillNames != null)
+            {
+                for (int i = 0; i < skillNames.Count; i++)
+                {
+                    string skName = skillNames[i];
+                    if (string.IsNullOrEmpty(skName)) continue;
+                    parts.Add(FormatSkillStat(skName, skName, skBaseMap, skEffMap));
+                }
+            }
+            skillsLine = string.Join(" | ", parts.ToArray());
         }
 
         private static string FormatAbilityStat(string label, string key, Dictionary<string, int> baseMap, Dictionary<string, int> effMap)
@@ -2829,6 +2928,73 @@ namespace UnderrailModFramework
                 }
             }
             return false;
+        }
+
+        // =====================================================================
+        // Shared Single-Active-Companion Coordinator (DogCompanion <-> HumanCompanion)
+        // =====================================================================
+
+        public const string ActiveCompanionPropertyKey = "mod_active_companion";
+
+        private readonly Dictionary<string, Action<string>> _companionControllers =
+            new Dictionary<string, Action<string>>(StringComparer.OrdinalIgnoreCase);
+
+        public void RegisterCompanionController(string moduleId, Action<string> onDismissForSwitch)
+        {
+            if (string.IsNullOrEmpty(moduleId) || onDismissForSwitch == null) return;
+            _companionControllers[moduleId] = onDismissForSwitch;
+        }
+
+        public void UnregisterCompanionController(string moduleId)
+        {
+            if (string.IsNullOrEmpty(moduleId)) return;
+            _companionControllers.Remove(moduleId);
+        }
+
+        public string GetActiveCompanionId()
+        {
+            return GetGlobalString(ActiveCompanionPropertyKey, string.Empty);
+        }
+
+        public void ClearActiveCompanionIf(string moduleId)
+        {
+            if (string.IsNullOrEmpty(moduleId)) return;
+            string current = GetGlobalString(ActiveCompanionPropertyKey, string.Empty);
+            if (string.Equals(current, moduleId, StringComparison.OrdinalIgnoreCase))
+            {
+                SetGlobalString(ActiveCompanionPropertyKey, string.Empty);
+            }
+        }
+
+        /// <summary>
+        /// Enforces the single-active-companion rule: marks moduleId as the active companion in save-game state
+        /// and asks any other registered companion module to dismiss its companion back to home base.
+        /// </summary>
+        public void NotifyCompanionActivated(string moduleId, string activatingCompanionName)
+        {
+            if (string.IsNullOrEmpty(moduleId)) return;
+            SetGlobalString(ActiveCompanionPropertyKey, moduleId);
+
+            List<KeyValuePair<string, Action<string>>> others = new List<KeyValuePair<string, Action<string>>>();
+            foreach (KeyValuePair<string, Action<string>> kv in _companionControllers)
+            {
+                if (!string.Equals(kv.Key, moduleId, StringComparison.OrdinalIgnoreCase))
+                {
+                    others.Add(kv);
+                }
+            }
+
+            for (int i = 0; i < others.Count; i++)
+            {
+                try
+                {
+                    others[i].Value(activatingCompanionName);
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warn("Error while dismissing companion '" + others[i].Key + "' during swap: " + ex.Message);
+                }
+            }
         }
     }
 }

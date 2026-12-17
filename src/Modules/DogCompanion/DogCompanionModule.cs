@@ -8,9 +8,10 @@ namespace DogCompanion
 {
     public sealed class DogCompanionModule : IUnderrailModule
     {
-        public string Id { get { return "DogCompanion"; } }
+        private const string CompanionId = "DogCompanion";
+        public string Id { get { return CompanionId; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.8.1"; } }
+        public string Version { get { return "1.9.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -266,6 +267,8 @@ namespace DogCompanion
                     postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnGenerateDeathLootPostfix"));
             }
 
+            comp.RegisterCompanionController(Id, OnDismissedForAnotherCompanion);
+
             context.Logger.Info(string.Format(
                 "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}, BaseLevel={4}, BaseHealth={5}, MatchPlayerStealth={6}, PanicMode={7} (<={8}% HP, {9}t), RetreatHotkey='{10}', Pack={11} (MaxWeight={12:0.0})",
                 _config.DogName, _config.BlueprintPath, _config.FollowDistance, _config.ScaleWithPlayerLevel, _config.BaseLevel, _config.BaseHealth,
@@ -275,6 +278,10 @@ namespace DogCompanion
 
         public void Unload()
         {
+            if (_context != null && _context.GameApi != null && _context.GameApi.Companion != null)
+            {
+                _context.GameApi.Companion.UnregisterCompanionController(Id);
+            }
             if (_context != null && _context.Harmony != null)
             {
                 _context.Harmony.UnpatchAll(_context.Harmony.Id);
@@ -408,6 +415,29 @@ namespace DogCompanion
                 bool following = comp.GetGlobalBool(KeyFollowing, false);
                 bool downed = comp.GetGlobalBool(KeyDowned, false);
 
+                // Enforce single-active-companion invariant across saves
+                if (recruited && following && !downed)
+                {
+                    string activeId = comp.GetActiveCompanionId();
+                    if (!string.IsNullOrEmpty(activeId) && !string.Equals(activeId, CompanionId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        following = false;
+                        comp.SetGlobalBool(KeyFollowing, false);
+                        _dogFollowing = false;
+                        comp.SetGlobalString(KeyWaitZone, StartingZoneName);
+                        comp.SetGlobalString(KeyWaitArea, string.Empty);
+                        comp.SetGlobalFloat(KeyWaitX, -1f);
+                        comp.SetGlobalFloat(KeyWaitY, -1f);
+                        _context.Logger.Info(string.Format(
+                            "Companion '{0}' is currently active; keeping '{1}' stationed at {2}.",
+                            activeId, _config.DogName, StartingZoneName));
+                    }
+                    else if (string.IsNullOrEmpty(activeId))
+                    {
+                        comp.SetGlobalString(UnderrailCompanionApi.ActiveCompanionPropertyKey, CompanionId);
+                    }
+                }
+
                 _context.Logger.Info(string.Format(
                     "Zone ready ({0}): zone='{1}', recruited={2}, following={3}, downed={4}",
                     trigger, zoneName, recruited, following, downed));
@@ -428,6 +458,7 @@ namespace DogCompanion
                     if (recruited && following)
                     {
                         comp.SetGlobalBool(KeyFollowing, false);
+                        comp.ClearActiveCompanionIf(CompanionId);
                         _dogFollowing = false;
                         comp.SetGlobalString(KeyWaitZone, GauntletReceptionZoneName);
                         if (_hasLastGauntletReceptionPos && !string.IsNullOrEmpty(_lastGauntletReceptionArea))
@@ -1859,6 +1890,7 @@ namespace DogCompanion
 
         private static void HandleRecruit(UnderrailGameApi api, UnderrailCompanionApi comp)
         {
+            comp.NotifyCompanionActivated(CompanionId, _config.DogName);
             comp.SetGlobalBool(KeyRecruited, true);
             comp.SetGlobalBool(KeyFollowing, true);
             comp.SetGlobalBool(KeyPassive, false);
@@ -1902,6 +1934,14 @@ namespace DogCompanion
 
         private static void HandleSetFollowing(UnderrailGameApi api, UnderrailCompanionApi comp, bool follow)
         {
+            if (follow)
+            {
+                comp.NotifyCompanionActivated(CompanionId, _config.DogName);
+            }
+            else
+            {
+                comp.ClearActiveCompanionIf(CompanionId);
+            }
             comp.SetGlobalBool(KeyFollowing, follow);
             _dogFollowing = follow;
             _lastSyncedPlayerStealth = null;
@@ -1973,6 +2013,7 @@ namespace DogCompanion
 
         private static void HandleDismissToSgs(UnderrailGameApi api, UnderrailCompanionApi comp)
         {
+            comp.ClearActiveCompanionIf(CompanionId);
             comp.SetGlobalBool(KeyFollowing, false);
             _dogFollowing = false;
             _lastSyncedPlayerStealth = null;
@@ -2040,6 +2081,7 @@ namespace DogCompanion
             }
 
             // Revive & respawn right beside the player in the doctor's clinic
+            comp.NotifyCompanionActivated(CompanionId, _config.DogName);
             comp.SetGlobalBool(KeyFollowing, true);
             bool passive = comp.GetGlobalBool(KeyPassive, false);
 
@@ -2060,6 +2102,83 @@ namespace DogCompanion
             if (_config.ShowCombatLogMessages)
             {
                 api.PostCombatLog("The doctor revived and healed " + _config.DogName + "! He is back at your side.", 120, 235, 130);
+            }
+        }
+
+        private static void OnDismissedForAnotherCompanion(string newCompanionName)
+        {
+            if (_context == null || _config == null) return;
+            try
+            {
+                UnderrailGameApi api = _context.GameApi;
+                UnderrailCompanionApi comp = api.Companion;
+                if (comp == null) return;
+
+                bool recruited = comp.GetGlobalBool(KeyRecruited, false);
+                bool following = comp.GetGlobalBool(KeyFollowing, false);
+                if (!recruited || !following) return;
+
+                object dog = FindDogInCurrentZone(comp);
+                if (dog != null)
+                {
+                    object amc = comp.GetAmcAspect(dog);
+                    object efk = api.GetCharacterFromAspect(amc);
+                    if (efk != null && !api.IsCharacterDead(efk))
+                    {
+                        float curHp, maxHp;
+                        comp.GetHealth(efk, out curHp, out maxHp);
+                        if (maxHp > 0f)
+                        {
+                            comp.SetGlobalFloat(KeyHpRatio, curHp / maxHp);
+                        }
+                        if (comp.IsCharacterInStealth(efk))
+                        {
+                            comp.TrySetCharacterStealth(dog, amc, efk, false);
+                        }
+                    }
+                }
+
+                comp.SetGlobalBool(KeyFollowing, false);
+                _dogFollowing = false;
+                _lastSyncedPlayerStealth = null;
+                _dogRetreatActive = false;
+                _retreatMoveIssuedThisTurn = false;
+                comp.SetGlobalString(KeyWaitZone, StartingZoneName);
+                comp.SetGlobalString(KeyWaitArea, string.Empty);
+                comp.SetGlobalFloat(KeyWaitX, -1f);
+                comp.SetGlobalFloat(KeyWaitY, -1f);
+
+                if (dog != null)
+                {
+                    string currentZone = comp.GetCurrentZoneName();
+                    if (string.Equals(currentZone, StartingZoneName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        ApplyAiFollowProperties(comp, dog, false);
+                        SaveWaitPosition(comp, dog);
+                    }
+                    else
+                    {
+                        comp.DespawnEntity(dog);
+                        _activeDogAi = null;
+                        _activeDogEfk = null;
+                    }
+                }
+
+                _context.Logger.Info(string.Format(
+                    "Auto-dismissed '{0}' back to {1} because '{2}' became the active companion.",
+                    _config.DogName, StartingZoneName, newCompanionName ?? "another companion"));
+
+                if (_config.ShowCombatLogMessages)
+                {
+                    string msg = string.IsNullOrEmpty(newCompanionName)
+                        ? string.Format("{0} headed back to your quarters at SGS Level 5.", _config.DogName)
+                        : string.Format("{0} headed back to your quarters at SGS Level 5 while {1} joins you.", _config.DogName, newCompanionName);
+                    api.PostCombatLog(msg, 220, 210, 150);
+                }
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Error("Error in OnDismissedForAnotherCompanion.", ex);
             }
         }
 
