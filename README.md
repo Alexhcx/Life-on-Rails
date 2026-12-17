@@ -4,10 +4,11 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 ## Project Structure
 
-- `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
+- `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailHumanCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
-- `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, and doctor revival.
+- `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
+- `src/Modules/HumanCompanion/` -> Recruitable, build-defined human companion (default **Gunslinger** archetype) with live visual equipment swapping, native side-by-side Paperdoll & Inventory UI, archetype gear restrictions, level-gated feats, real ammo/consumables, and single-active-companion swapping with `DogCompanion`.
 - `src/Modules/KillXpThreshold/` -> Configurable minimum player damage percentage (default `25%`) required to earn Classic kill XP when any NPC or companion kills an enemy.
 - `src/Modules/RandomEnemyTargeting/` -> Makes hostile enemies pick their combat target randomly among valid targets instead of always focusing the closest or first target in sight.
 - `build.ps1` -> Compiles the framework, loader, and all modules into `dist/` using Windows' built-in .NET Framework 4.0 `csc.exe`.
@@ -52,7 +53,7 @@ When `UnderrailModLoader.exe` detects a BepInEx installation (`BepInEx.NET.Frame
 - Shares BepInEx's single `0Harmony.dll` (HarmonyX) instance across both BepInEx plugins and all `UnderrailMods` modules (preventing dual-Harmony detour conflicts).
 - Allocates the BepInEx console window when `[Logging.Console] Enabled = true` in `BepInEx/config/BepInEx.cfg`.
 - Chains into BepInEx's preloader and plugin chainloader so `FlippySwitchy` and other BepInEx plugins initialize normally.
-- Loads all enabled `UnderrailMods` modules (`AlliesFriendlyFire`, `DogCompanion`, `KillXpThreshold`, `RandomEnemyTargeting`) onto the same `underrail.exe` assembly right before the game starts.
+- Loads all enabled `UnderrailMods` modules (`AlliesFriendlyFire`, `DogCompanion`, `HumanCompanion`, `KillXpThreshold`, `RandomEnemyTargeting`) onto the same `underrail.exe` assembly right before the game starts.
 
 > To disable BepInEx without deleting its files, set `"EnableBepInEx": false` in `UnderrailMods/modules.json` (or pass `--no-bepinex` to `UnderrailModLoader.exe`).
 
@@ -74,6 +75,11 @@ On first launch, the loader creates `UnderrailMods/modules.json`:
     },
     {
       "Id": "DogCompanion",
+      "Enabled": true,
+      "LoadOrder": 100
+    },
+    {
+      "Id": "HumanCompanion",
       "Enabled": true,
       "LoadOrder": 100
     },
@@ -156,6 +162,7 @@ Adds a recruitable dog companion right outside your quarters at the start of the
   - **Combat Retreat Hotkey**: Press `RetreatHotkey` (default `K`, works only in combat) to make the player shout `"Get back, <DogName>!"` overhead and order the dog to retreat to your side and stay close instead of charging enemies (press again to resume attacking; resets automatically when combat ends).
 - **Level-1 Baseline, Configurable Stats & Player-Style Health Scaling**: Starts at **Level 1** with configurable **`BaseHealth`** (`30` by default, matching the player's base health and using Underrail's native player Constitution bonus and per-level health formula), curated default companion abilities (`STR 7, DEX 8, AGI 10, CON 6, PER 3, WIL 3, INT 3`), and base skills (`Melee 5, Dodge 10, Evasion 10, Stealth 8`). When added to an existing save (or as you level up), automatically scales up to match the player's level. Base health, base abilities, base skills, HP multiplier, and per-level growth are all customizable in `config.json`.
 - **Non-Permanent Death & Universal Doctor Revival**: If your dog falls in combat, he stays downed until you talk to **any doctor** in the game (e.g., Dr. Pasquale at SGS, Dr. Mordre, Dr. Oliver, Formedicator, etc.) and select `"My dog is hurt! Can you heal him?"` to revive and respawn him at full health beside you (also works to heal an injured dog).
+- **Single Active Companion Swap**: When `HumanCompanion` is also enabled, only **one** companion follows you at a time. Recruiting or telling Rex to follow automatically sends your active human companion back to SGS Level 5 (preserving their HP, gear, and inventory), and vice versa.
 
 Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config.json`):
 
@@ -286,6 +293,121 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
 - **`MaxTargetDistance`** *(default `0`)*: Optional maximum tile distance for random target selection (`0` = unlimited). If `> 0`, enemies pick randomly among eligible targets within this distance first.
 - **`RespectScriptedTargets`** *(default `true`)*: Honors Underrail's scripted `FixedEnemy` and `PreferredEnemy` AI overrides so quest duels, boss mechanics, and taunts work normally.
 - **`DebugLogTargetChoices`** *(default `false`)*: Logs each enemy's randomized target choice and candidate pool to both Underrail's in-game combat log and `modloader.log`.
+
+---
+
+### 5. `HumanCompanion`
+
+Adds a recruitable, build-defined human companion waiting at **South Gate Station, Level 5 (`StationAlpha-Level5`)** near your quarters — starting with the **Gunslinger** archetype (**Vance**, configurable Male/Female) on an extensible config-driven archetype system. Uses Underrail's native modular player sprite pipeline (`player` / `player_female`) so every armor, helmet/goggles, boots, shield, and pistol you equip renders **live in the game world**, without ever spawning a second player entity.
+
+**Features:**
+- **Native Side-by-Side Paperdoll & Inventory UI**: Talk to your companion and choose `"Let's check your equipment and inventory."` to open Underrail's native character paperdoll + inventory window (`evh`) on the left alongside your own inventory on the right. Drag-and-drop or shift-click weapons, armor, headgear, boots, belts, energy shields, ammo, grenades, and medical hypos directly onto them — visual sprites update immediately in the world!
+- **Archetype Build & Gear Restrictions**:
+  - **Gunslinger Default Build**: 40-point Level-1 abilities (`STR 5, DEX 9, AGI 7, CON 5, PER 8, WIL 3, INT 3`), focused skills (`Guns 15, Dodge 15, Evasion 15, Stealth 10, Throwing 5` scaling `+5` per level), player-style ability point progression (`+1` at Levels `4, 8, 12, 16, 20, 24` in configurable order), and **14 level-gated Gunslinger feats** (`Aimed Shot`, `Gunslinger`, `Nimble`, `Kneecap Shot`, `Point Shot`, `Recklessness`, `Rapid Fire`, `Steadfast Aim`, `Sharpshooter`, `Quick Pockets`, `Sprint`, `Critical Power`, `Execute`, `Uncanny Dodge`).
+  - **Weapon & Armor Enforcement**: Weapon slots enforce `AllowedWeaponSubtypes` (all 11 pistol subtypes — 5mm, 7.62mm, 9mm, .44, Laser, Plasma, Chemical Blob, Electro, Sonic — by default), and the armor slot enforces `MaxArmorPenaltyPercent` (default `35%`). Attempting to equip disallowed gear is cleanly blocked with a combat log explanation.
+- **Real Ammo & Consumables**: Uses real ammunition and consumables placed in their inventory and quickslots (starts with a `Beretta99` pistol, `ShirtAndPants`, `30x` 9mm Standard ammo, and `2x` Health Hypos).
+- **Single-Active-Companion Automatic Swap**: Only **one** companion accompanies you at a time. Recruiting or telling Vance to follow automatically dismisses `DogCompanion` (Rex) back to SGS Level 5 (saving HP and pack cleanly), and vice versa.
+- **Full Companion Quality of Life**: Native character-sheet command dialogue (showing Level, HP, active weapon, abilities, skills, active feats, and gear restrictions), cross-zone & save-game persistence of all equipped slots and inventory, synchronized Stealth Mode, combat retreat hotkey (`K`), Jet Ski / vehicle auto-despawn & respawn, Core City Gauntlet reception waiting (`cc13`), false Game-Over guard, safe gear protection on death (`DropGearOnDeath: false` by default), and universal quest-safe doctor revival.
+
+Configuration file (auto-generated at `UnderrailMods/Modules/HumanCompanion/config.json`):
+
+```json
+{
+  "CompanionName": "Vance",
+  "UnrecruitedName": "SGS Gunslinger",
+  "Archetype": "Gunslinger",
+  "Gender": "Male",
+  "BlueprintPath": "locale\\creatures\\generichumans\\sgsoldier1",
+  "HomeZone": "StationAlpha-Level5",
+  "FollowDistance": 2.5,
+  "KiteDistance": 4,
+  "ScaleWithPlayerLevel": true,
+  "BaseLevel": 1,
+  "BaseHealth": 30,
+  "SkillPointsPerLevel": 5,
+  "EnableAbilityPointProgression": true,
+  "AbilityPointOrder": [
+    "Dexterity",
+    "Dexterity",
+    "Perception",
+    "Perception",
+    "Agility",
+    "Dexterity"
+  ],
+  "HealthMultiplier": 1.0,
+  "BaseAbilities": {
+    "Strength": 5,
+    "Dexterity": 9,
+    "Agility": 7,
+    "Constitution": 5,
+    "Perception": 8,
+    "Will": 3,
+    "Intelligence": 3
+  },
+  "BaseSkills": [
+    { "Skill": "Guns", "BaseValue": 15, "ScalePerLevel": true },
+    { "Skill": "Dodge", "BaseValue": 15, "ScalePerLevel": true },
+    { "Skill": "Evasion", "BaseValue": 15, "ScalePerLevel": true },
+    { "Skill": "Stealth", "BaseValue": 10, "ScalePerLevel": true },
+    { "Skill": "Throwing", "BaseValue": 5, "ScalePerLevel": true }
+  ],
+  "LevelFeats": [
+    { "Level": 1, "Feat": "Aimed Shot" },
+    { "Level": 1, "Feat": "Gunslinger" },
+    { "Level": 2, "Feat": "Nimble" },
+    { "Level": 4, "Feat": "Kneecap Shot" },
+    { "Level": 6, "Feat": "Point Shot" },
+    { "Level": 8, "Feat": "Recklessness" },
+    { "Level": 10, "Feat": "Rapid Fire" },
+    { "Level": 12, "Feat": "Steadfast Aim" },
+    { "Level": 14, "Feat": "Sharpshooter" },
+    { "Level": 16, "Feat": "Quick Pockets" },
+    { "Level": 18, "Feat": "Sprint" },
+    { "Level": 20, "Feat": "Critical Power" },
+    { "Level": 22, "Feat": "Execute" },
+    { "Level": 24, "Feat": "Uncanny Dodge" }
+  ],
+  "AllowedWeaponSubtypes": [
+    "Pistol_5",
+    "Pistol_762",
+    "Pistol_9",
+    "Pistol_44",
+    "Pistol_Laser",
+    "Pistol_Plasma",
+    "Pistol_Acid_Blob",
+    "Pistol_Cryo_Blob",
+    "Pistol_Indendiary_Blob",
+    "Pistol_Electro",
+    "Pistol_Sonic"
+  ],
+  "MaxArmorPenaltyPercent": 35,
+  "StarterWeaponPath": "Weapons\\Beretta99",
+  "StarterArmorPath": "Armor\\ShirtAndPants",
+  "StarterInventoryItems": [
+    { "ItemPath": "Ammo\\Caliber_9_Std", "Count": 30 },
+    { "ItemPath": "Consumables\\Medicine\\HealthHypo", "Count": 2 }
+  ],
+  "MatchPlayerStealth": true,
+  "HealOnZoneTransition": false,
+  "DropGearOnDeath": false,
+  "ShowCombatLogMessages": true,
+  "DoctorHealDialogLine": "My companion is hurt! Can you treat them?",
+  "RetreatHotkey": "K",
+  "RetreatPlayerBark": "Fall back, {0}!"
+}
+```
+
+- **`CompanionName` / `UnrecruitedName` / `Archetype` / `Gender`**: Companion identity, build label, and modular sprite gender (`"Male"` or `"Female"`).
+- **`HomeZone`** *(default `"StationAlpha-Level5"`)*: Zone where the companion spawns before recruitment and returns when dismissed or swapped out.
+- **`KiteDistance`** *(default `4`)*: Preferred tile distance maintained from melee enemies by the humanoid ranged combat AI (`humanSoldier`).
+- **`ScaleWithPlayerLevel` / `BaseLevel` / `BaseHealth` / `SkillPointsPerLevel` / `EnableAbilityPointProgression` / `AbilityPointOrder` / `HealthMultiplier`**: Same player-style scaling system as `DogCompanion`.
+- **`BaseAbilities` & `BaseSkills`**: Full archetype stat distribution; skills not listed in `BaseSkills` are zeroed so the companion stays strictly within their build.
+- **`LevelFeats`**: Ordered list of `{ "Level": N, "Feat": "Feat Name" }` entries unlocked automatically as the companion reaches each level.
+- **`AllowedWeaponSubtypes`**: List of Underrail `WeaponSubtype` enum names permitted in the companion's weapon slots (empty array allows any weapon).
+- **`MaxArmorPenaltyPercent`** *(default `35`)*: Maximum allowed armor penalty percentage (`0`–`100`) for armor equipped in the companion's body slot.
+- **`StarterWeaponPath` / `StarterArmorPath` / `StarterInventoryItems`**: Initial gear and supplies created the first time the companion spawns on a save.
+- **`DropGearOnDeath`** *(default `false`)*: When `false`, the companion's equipped gear and inventory are preserved safely for doctor revival (and vanilla blueprint drops are always suppressed). When `true`, their personal gear and inventory drop onto their corpse to be recovered.
+- **`MatchPlayerStealth` / `HealOnZoneTransition` / `ShowCombatLogMessages` / `DoctorHealDialogLine` / `RetreatHotkey` / `RetreatPlayerBark`**: Same survival and convenience controls as `DogCompanion`.
 
 ---
 
