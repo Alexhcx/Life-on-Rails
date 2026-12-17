@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.Serialization;
+using UnderrailModFramework;
 
 namespace HumanCompanion
 {
@@ -179,8 +180,8 @@ namespace HumanCompanion
             LevelFeats = CreateDefaultGunslingerFeats();
             AllowedWeaponSubtypes = CreateDefaultPistolSubtypes();
             MaxArmorPenaltyPercent = 35;
-            StarterWeaponPath = @"Weapons\Beretta99";
-            StarterArmorPath = @"Armor\ShirtAndPants";
+            StarterWeaponPath = UnderrailHumanCompanionApi.Hawker5mm;
+            StarterArmorPath = UnderrailHumanCompanionApi.RathoundLeatherArmor;
             StarterInventoryItems = CreateDefaultStarterInventory();
             MatchPlayerStealth = true;
             HealOnZoneTransition = false;
@@ -288,8 +289,7 @@ namespace HumanCompanion
         {
             return new List<StarterItemEntry>
             {
-                new StarterItemEntry(@"Ammo\Caliber_9_Std", 30),
-                new StarterItemEntry(@"Consumables\Medicine\HealthHypo", 2)
+                new StarterItemEntry(UnderrailHumanCompanionApi.Standard5mm, 30)
             };
         }
 
