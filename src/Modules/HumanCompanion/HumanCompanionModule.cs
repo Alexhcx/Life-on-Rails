@@ -12,7 +12,7 @@ namespace HumanCompanion
         private const string CompanionId = "HumanCompanion";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Human Companion"; } }
-        public string Version { get { return "1.0.2"; } }
+        public string Version { get { return "1.0.3"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -38,6 +38,7 @@ namespace HumanCompanion
         private const string KeyWaitZ = "mod_hc_wait_z";
         private const string KeyHpRatio = "mod_hc_hp_ratio";
         private const string KeyGearInitialized = "mod_hc_gear_init";
+        private const string KeyStarterGearUpdated = "mod_hc_starter_gear_updated";
         private const string KeyInventory = "mod_hc_inv";
         private const string KeyEquipPrefix = "mod_hc_eq_";
 
@@ -405,15 +406,19 @@ namespace HumanCompanion
             if (!api.GetGlobalBool(KeyGearInitialized, false)) return true;
             // A pre-recruitment save may already contain the previous default outfit.
             // Never reset a recruited companion's gear, including deliberately empty slots.
-            if (IsRecruited(api) || _config.StarterWeaponPath != UnderrailHumanCompanionApi.Hawker5mm
+            if (IsRecruited(api) || api.GetGlobalBool(KeyStarterGearUpdated, false)
+                || _config.StarterWeaponPath != UnderrailHumanCompanionApi.Hawker5mm
                 || _config.StarterArmorPath != UnderrailHumanCompanionApi.RathoundLeatherArmor) return false;
             foreach (string slot in EquipSlotKeys)
             {
                 if (slot != "armor" && slot != "weapon0" && api.GetGlobalObject(KeyEquipPrefix + slot) != null) return false;
             }
-            return hc.HasOriginalStarterSupplies(api.GetGlobalObject(KeyInventory))
-                && hc.GetItemDisplayName(api.GetGlobalObject(KeyEquipPrefix + "weapon0")) == "Bieretta 99"
-                && hc.GetItemDisplayName(api.GetGlobalObject(KeyEquipPrefix + "armor")) == "Shirt & Pants";
+            object weapon = api.GetGlobalObject(KeyEquipPrefix + "weapon0");
+            object inventory = api.GetGlobalObject(KeyInventory);
+            string armor = hc.GetItemDisplayName(api.GetGlobalObject(KeyEquipPrefix + "armor"));
+            return (armor == "Shirt & Pants" && hc.GetItemDisplayName(weapon) == "Bieretta 99"
+                    && hc.HasOriginalStarterSupplies(inventory))
+                || (armor == "Rathound Leather Armor" && hc.HasDefaultHawkerSupplies(weapon, inventory));
         }
 
         private static void RestoreOrInitializeEquipment(UnderrailCompanionApi api, UnderrailHumanCompanionApi hc, object efk)
@@ -457,6 +462,7 @@ namespace HumanCompanion
                 hc.ApplyEquipmentSlots(efk, starterSlots);
                 foreach (object item in supplies) hc.AddItemToInventory(efk, item);
                 SaveCompanionEquipmentAndInventory(api, hc, efk);
+                api.SetGlobalBool(KeyStarterGearUpdated, true);
                 return;
             }
 
@@ -960,6 +966,7 @@ namespace HumanCompanion
             bool recruited,
             bool following)
         {
+            hc.RemoveBlueprintOverrides(entity);
             string displayName = recruited ? _config.CompanionName : _config.UnrecruitedName;
             api.SetEntityName(entity, displayName);
 
@@ -1013,6 +1020,7 @@ namespace HumanCompanion
             bool recruited,
             bool following)
         {
+            bool hadBlueprintOverrides = hc.RemoveBlueprintOverrides(entity);
             string displayName = recruited ? _config.CompanionName : _config.UnrecruitedName;
             api.SetEntityName(entity, displayName);
 
@@ -1034,7 +1042,9 @@ namespace HumanCompanion
                 _lastSpawnedEfk = efk;
                 _lastSpawnedCharGuid = api.GetCharacterGuid(efk);
 
-                if (!recruited && NeedsStarterGear(api, hc))
+                // Older saves can contain a soldier whose area activation just replaced the saved gear.
+                if ((!recruited && NeedsStarterGear(api, hc))
+                    || (hadBlueprintOverrides && api.GetGlobalObject(KeyInventory) != null))
                 {
                     RestoreOrInitializeEquipment(api, hc, efk);
                 }
@@ -1067,6 +1077,8 @@ namespace HumanCompanion
             object props = api.GetAiProperties(bm6);
             if (props != null)
             {
+                // The soldier AI otherwise tries EnterStealth as soon as recruitment grants the ability.
+                api.SetProperty(props, "DisableAutoStealth", true);
                 api.SetProperty(props, AiPropFollowDistance, _config.FollowDistance);
                 if (shouldFollow)
                 {
@@ -1955,6 +1967,7 @@ namespace HumanCompanion
             api.NotifyCompanionActivated(CompanionId, _config.CompanionName);
 
             SetRecruited(api, true);
+            _lastSyncedPlayerStealth = null;
             SetFollowing(api, true);
             SetPassive(api, false);
             SetDowned(api, false);

@@ -45,6 +45,9 @@ namespace UnderrailModFramework
         private readonly Assembly _gameAsm;
         private readonly ModLogger _logger;
 
+        private MethodInfo _removeBlueprintUpdate;
+        private MethodInfo _removeItemGenerator;
+
         // Visuals (amc, efk)
         private FieldInfo _amcSpriteModelField;        // amc::j (string: "player" / "player_female")
         private MethodInfo _amcRefreshVisualsMethod;   // amc::s()
@@ -205,6 +208,11 @@ namespace UnderrailModFramework
                 _cjhType = ReqType("cjh");
                 _a12Type = ReqType("a12");
                 _cgdType = ReqType("cgd");
+
+                MethodInfo removeAspect = ReqType("b0b").GetMethod("RemoveAspect", Any, null, Type.EmptyTypes, null);
+                Req("b0b::RemoveAspect<T>()", removeAspect);
+                _removeBlueprintUpdate = removeAspect.MakeGenericMethod(ReqType("a6p"));
+                _removeItemGenerator = removeAspect.MakeGenericMethod(ReqType("ery"));
 
                 // Visuals
                 _amcSpriteModelField = amcType.GetField("j", Any);
@@ -428,6 +436,15 @@ namespace UnderrailModFramework
         // Visuals & Humanoid AI
         // =====================================================================
 
+        // On area activation a6p reapplies the soldier definition and ery rolls random
+        // equipment. Remove both from this instance before placement, leaving the blueprint intact.
+        public bool RemoveBlueprintOverrides(object entity)
+        {
+            bool autoUpdate = (bool)_removeBlueprintUpdate.Invoke(entity, null);
+            bool randomGear = (bool)_removeItemGenerator.Invoke(entity, null);
+            return autoUpdate || randomGear;
+        }
+
         public void SetHumanVisualModel(object amc, bool isFemale)
         {
             if (amc == null) return;
@@ -480,9 +497,8 @@ namespace UnderrailModFramework
 
         // These two items have no library entry. Use the native recipes with fixed starter
         // quality and no crafter so player feats cannot change the results.
-        private object CraftStarterItem(MethodInfo recipe, Dictionary<string, string> components)
+        private object CraftStarterItem(MethodInfo recipe, int quality, Dictionary<string, string> components)
         {
-            const int quality = 20;
             IDictionary parts = (IDictionary)Activator.CreateInstance(recipe.GetParameters()[1].ParameterType);
             foreach (var part in components)
             {
@@ -512,14 +528,14 @@ namespace UnderrailModFramework
             if (string.IsNullOrEmpty(relativePath) || _createItemMethod == null) return null;
             if (string.Equals(relativePath, Hawker5mm, StringComparison.OrdinalIgnoreCase))
             {
-                return CraftStarterItem(_craftPistolMethod, new Dictionary<string, string>
+                return CraftStarterItem(_craftPistolMethod, 1, new Dictionary<string, string>
                 {
                     { "frame", @"Weapons\PistolFrame1" }, { "barrel", @"Weapons\Barrel5" }
                 });
             }
             if (string.Equals(relativePath, RathoundLeatherArmor, StringComparison.OrdinalIgnoreCase))
             {
-                return CraftStarterItem(_craftLeatherMethod, new Dictionary<string, string>
+                return CraftStarterItem(_craftLeatherMethod, 20, new Dictionary<string, string>
                 {
                     { "leather", @"Leather\RathoundLeather" }
                 });
@@ -788,6 +804,20 @@ namespace UnderrailModFramework
                     }
                 }
             }
+        }
+
+        public bool HasDefaultHawkerSupplies(object weapon, object savedDcw)
+        {
+            if (!IsWeaponItem(weapon) || GetItemDisplayName(weapon) != "5mm Hawker" || savedDcw == null) return false;
+            IList magazine = (IList)_getMagazineMethod.Invoke(weapon, null);
+            if (magazine == null || magazine.Count != 20) return false;
+            foreach (object round in magazine)
+            {
+                if (!_standard5mmAmmoType.Equals(round)) return false;
+            }
+            IList items = (IList)_dcwGetItemsMethod.Invoke(savedDcw, null);
+            return items != null && items.Count == 1 && GetItemDisplayName(items[0]) == "5mm Standard Round"
+                && (int)_cohGetCountMethod.Invoke(items[0], null) == 10;
         }
 
         public bool HasOriginalStarterSupplies(object savedDcw)
