@@ -105,6 +105,16 @@ namespace HumanCompanion
     [DataContract]
     public sealed class HumanCompanionConfig
     {
+        internal const string CantinaZone = "StationAlpha-Level3";
+        internal string HomeDescription
+        {
+            get
+            {
+                return string.Equals(HomeZone, CantinaZone, StringComparison.OrdinalIgnoreCase)
+                    ? "the SGS Level 3 cantina" : HomeZone;
+            }
+        }
+
         [DataMember(Order = 1)] public string CompanionName { get; set; }
         [DataMember(Order = 2)] public string UnrecruitedName { get; set; }
         [DataMember(Order = 3)] public string Archetype { get; set; }
@@ -154,7 +164,7 @@ namespace HumanCompanion
             Archetype = "Gunslinger";
             Gender = "Male";
             BlueprintPath = @"locale\creatures\generichumans\sgsoldier1";
-            HomeZone = "StationAlpha-Level5";
+            HomeZone = CantinaZone;
             FollowDistance = 2.5f;
             KiteDistance = 4;
             ScaleWithPlayerLevel = true;
@@ -188,7 +198,7 @@ namespace HumanCompanion
             if (string.IsNullOrEmpty(Archetype)) Archetype = "Gunslinger";
             if (string.IsNullOrEmpty(Gender)) Gender = "Male";
             if (string.IsNullOrEmpty(BlueprintPath)) BlueprintPath = @"locale\creatures\generichumans\sgsoldier1";
-            if (string.IsNullOrEmpty(HomeZone)) HomeZone = "StationAlpha-Level5";
+            if (string.IsNullOrEmpty(HomeZone)) HomeZone = CantinaZone;
             if (FollowDistance < 1.0f) FollowDistance = 1.0f;
             if (KiteDistance < 0) KiteDistance = 0;
             if (BaseLevel < 1) BaseLevel = 1;

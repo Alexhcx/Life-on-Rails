@@ -80,9 +80,9 @@ namespace UnderrailModFramework
         private MethodInfo _dcuSetActiveWeaponKeyMeth; // dcu::a(WeaponKey)
 
         private ConstructorInfo _dcwCtor;              // dcw::.ctor()
-        private MethodInfo _dcwGetItemsMethod;         // dcw::z6() -> List<coh>
+        private MethodInfo _dcwGetItemsMethod;         // dcw::z2() -> List<coh>
         private MethodInfo _dcwAddItemMethod;          // dcw::z3(coh, bool)
-        private MethodInfo _dcwClearMethod;            // dcw::z1()
+        private MethodInfo _dcwClearMethod;            // dcw::z7()
 
         private MethodInfo _createItemMethod;          // ez2::a(string) -> coh
         private MethodInfo _cohGetCountMethod;         // coh::agg() -> int
@@ -230,9 +230,9 @@ namespace UnderrailModFramework
                 _dcuSetActiveWeaponKeyMeth = dcuType.GetMethod("a", Any, null, new[] { _weaponKeyEnumType }, null);
 
                 _dcwCtor = dcwType.GetConstructor(Any, null, Type.EmptyTypes, null);
-                _dcwGetItemsMethod = dcwType.GetMethod("z6", Any, null, Type.EmptyTypes, null);
+                _dcwGetItemsMethod = dcwType.GetMethod("z2", Any, null, Type.EmptyTypes, null);
                 _dcwAddItemMethod = dcwType.GetMethod("z3", Any, null, new[] { cohType, typeof(bool) }, null);
-                _dcwClearMethod = dcwType.GetMethod("z1", Any, null, Type.EmptyTypes, null);
+                _dcwClearMethod = dcwType.GetMethod("z7", Any, null, Type.EmptyTypes, null);
 
                 _createItemMethod = ez2Type.GetMethod("a", Any, null, new[] { typeof(string) }, null);
                 _cohGetCountMethod = cohType.GetMethod("agg", AnyFlat, null, Type.EmptyTypes, null);
@@ -266,6 +266,17 @@ namespace UnderrailModFramework
                 Req("efk::w()", _efkGetEquipMethod);
                 Req("efk::m()", _efkGetInvMethod);
                 Req("efk::aj()", _efkGetFeatsMethod);
+                Req("dcw::.ctor()", _dcwCtor);
+                Req("dcw::z2()", _dcwGetItemsMethod);
+                Req("dcw::z3(coh, bool)", _dcwAddItemMethod);
+                Req("dcw::z7()", _dcwClearMethod);
+                Req("acd::g()", _acdGetHeadSlotMethod);
+                Req("acd::l()", _acdGetArmorSlotMethod);
+                Req("acd::e()", _acdGetBeltSlotMethod);
+                Req("acd::f()", _acdGetBootsSlotMethod);
+                Req("acd::h()", _acdGetShieldSlotMethod);
+                Req("acd::j()", _acdGetWeaponsDictMethod);
+                Req("acd::d()", _acdGetQuickSlotsMethod);
                 Req("c1e::pk()", _slotGetItemMethod);
                 Req("c1e::pl(coh)", _slotSetItemMethod);
                 Req("ez2::a(string)", _createItemMethod);

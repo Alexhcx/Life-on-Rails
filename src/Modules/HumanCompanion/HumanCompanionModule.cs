@@ -12,7 +12,7 @@ namespace HumanCompanion
         private const string CompanionId = "HumanCompanion";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Human Companion"; } }
-        public string Version { get { return "1.0.0"; } }
+        public string Version { get { return "1.0.1"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -21,13 +21,7 @@ namespace HumanCompanion
 
         private static readonly Guid CompanionEntityGuid = new Guid("9e4a1b7c-3d2f-4e8a-b5c6-1a9f0e2d8c37");
 
-        private static readonly string[] SgsLevel5Waypoints =
-        {
-            "ezra_unlock",
-            "player_openDoor",
-            "global:ezra:outside",
-            "start"
-        };
+        private const string VencelWaypoint = "global:sgs_vencel";
 
         private const string GauntletReceptionZoneName = "cc13";
         private const string SgsFriendlyFactionId = "southGateStation";
@@ -557,7 +551,7 @@ namespace HumanCompanion
                 string msg = string.Format(
                     "{0} headed back to {1} to make room for {2}.",
                     _config.CompanionName,
-                    _config.HomeZone,
+                    _config.HomeDescription,
                     string.IsNullOrEmpty(newCompanionName) ? "your new companion" : newCompanionName);
                 PostLog(msg, 220, 210, 140);
                 _context.Logger.Info(msg);
@@ -729,10 +723,14 @@ namespace HumanCompanion
                 }
             }
 
+            bool atHome = string.Equals(zoneName, _config.HomeZone, StringComparison.OrdinalIgnoreCase);
+            string waitZone = api.GetGlobalString(KeyWaitZone, string.Empty);
             object existing = FindCompanionInCurrentZone(api);
             if (existing != null)
             {
-                if (downed || (recruited && following && api.IsPlayerInVehicle()) || (recruited && following && IsGauntletZone(zoneName)))
+                // A save can still contain a stationary copy at the previous home.
+                bool staleHome = !atHome && (!recruited || (!following && string.IsNullOrEmpty(waitZone)));
+                if (staleHome || downed || (recruited && following && api.IsPlayerInVehicle()) || (recruited && following && IsGauntletZone(zoneName)))
                 {
                     api.DespawnEntity(existing);
                     _activeEntity = null;
@@ -747,10 +745,10 @@ namespace HumanCompanion
 
             if (downed) return;
 
-            // Unrecruited -> spawn at HomeZone (default: StationAlpha-Level5)
+            // Unrecruited companions wait at home even if the dog is active.
             if (!recruited)
             {
-                if (string.Equals(zoneName, _config.HomeZone, StringComparison.OrdinalIgnoreCase))
+                if (atHome)
                 {
                     SpawnCompanionAtHome(gameApi, api, hc, false);
                 }
@@ -786,10 +784,9 @@ namespace HumanCompanion
             }
 
             // Recruited & Waiting
-            string waitZone = api.GetGlobalString(KeyWaitZone, string.Empty);
             if (string.IsNullOrEmpty(waitZone))
             {
-                if (string.Equals(zoneName, _config.HomeZone, StringComparison.OrdinalIgnoreCase))
+                if (atHome)
                 {
                     SpawnCompanionAtHome(gameApi, api, hc, true);
                 }
@@ -832,44 +829,20 @@ namespace HumanCompanion
 
         private static bool FindHomeSpot(UnderrailCompanionApi api, object zone, out object area, out object pos)
         {
-            area = null;
-            pos = null;
-            for (int i = 0; i < SgsLevel5Waypoints.Length - 1; i++)
+            if (string.Equals(_config.HomeZone, HumanCompanionConfig.CantinaZone, StringComparison.OrdinalIgnoreCase))
             {
-                if (api.FindWaypoint(zone, SgsLevel5Waypoints[i], out area, out pos))
+                // The waypoint remains available even if Vencel has moved or died.
+                if (api.FindWaypoint(zone, VencelWaypoint, out area, out pos))
                 {
+                    float x, y, z;
+                    api.ReadVector3(pos, out x, out y, out z);
+                    pos = api.CreateVector3(x + 1f, y, z);
                     return true;
                 }
+                _context.Logger.Warn("Missing waypoint '" + VencelWaypoint + "'; using the zone fallback.");
             }
 
-            object startArea, startPos;
-            if (api.FindWaypoint(zone, "start", out startArea, out startPos))
-            {
-                object doorPos = api.FindNearestDoorPosition(startArea, startPos, 14f);
-                if (doorPos != null)
-                {
-                    float sx, sy, sz, dx, dy, dz;
-                    api.ReadVector3(startPos, out sx, out sy, out sz);
-                    api.ReadVector3(doorPos, out dx, out dy, out dz);
-                    float vx = dx - sx;
-                    float vy = dy - sy;
-                    float len = (float)Math.Sqrt(vx * vx + vy * vy);
-                    if (len > 0.1f)
-                    {
-                        // Offset slightly to the side of the doorway so Vance stands near Rex without overlapping
-                        float nx = vx / len;
-                        float ny = vy / len;
-                        float outX = dx + nx * 2.5f - ny * 1.5f;
-                        float outY = dy + ny * 2.5f + nx * 1.5f;
-                        area = startArea;
-                        pos = api.CreateVector3(outX, outY, dz);
-                        return true;
-                    }
-                }
-                area = startArea;
-                pos = startPos;
-                return true;
-            }
+            if (api.FindWaypoint(zone, "start", out area, out pos)) return true;
 
             object player = api.GetPlayerEntity();
             if (player != null)
@@ -886,7 +859,11 @@ namespace HumanCompanion
             if (zone == null) return;
 
             object area, pos;
-            if (!FindHomeSpot(api, zone, out area, out pos)) return;
+            if (!FindHomeSpot(api, zone, out area, out pos))
+            {
+                _context.Logger.Error("No valid companion spawn position in " + _config.HomeZone);
+                return;
+            }
 
             object entity = api.InstantiateBlueprint(_config.BlueprintPath, CompanionEntityGuid);
             if (entity == null)
@@ -898,7 +875,8 @@ namespace HumanCompanion
             ConfigureFreshCompanion(gameApi, api, hc, entity, recruited, false);
             api.PlaceEntityInArea(area, entity, pos);
             _activeEntity = entity;
-            _context.Logger.Info(string.Format("Spawned {0} '{1}' at home zone '{2}'.", recruited ? "recruited" : "unrecruited", _config.CompanionName, _config.HomeZone));
+            _context.Logger.Info(string.Format("Spawned '{0}' in '{1}' at {2}.",
+                recruited ? _config.CompanionName : _config.UnrecruitedName, _config.HomeZone, api.GetEntityPosition(entity)));
         }
 
         private static void SpawnCompanionNearPlayer(UnderrailGameApi gameApi, UnderrailCompanionApi api, UnderrailHumanCompanionApi hc, bool following)
@@ -2045,7 +2023,7 @@ namespace HumanCompanion
                     _activeEntity = null;
                 }
             }
-            PostLog(_config.CompanionName + " returned to " + _config.HomeZone + ".", 210, 210, 150);
+            PostLog(_config.CompanionName + " returned to " + _config.HomeDescription + ".", 210, 210, 150);
         }
 
         private static void HandleDoctorReviveOrHeal(UnderrailGameApi gameApi, UnderrailCompanionApi api, UnderrailHumanCompanionApi hc)

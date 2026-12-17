@@ -162,7 +162,7 @@ Adds a recruitable dog companion right outside your quarters at the start of the
   - **Combat Retreat Hotkey**: Press `RetreatHotkey` (default `K`, works only in combat) to make the player shout `"Get back, <DogName>!"` overhead and order the dog to retreat to your side and stay close instead of charging enemies (press again to resume attacking; resets automatically when combat ends).
 - **Level-1 Baseline, Configurable Stats & Player-Style Health Scaling**: Starts at **Level 1** with configurable **`BaseHealth`** (`30` by default, matching the player's base health and using Underrail's native player Constitution bonus and per-level health formula), curated default companion abilities (`STR 7, DEX 8, AGI 10, CON 6, PER 3, WIL 3, INT 3`), and base skills (`Melee 5, Dodge 10, Evasion 10, Stealth 8`). When added to an existing save (or as you level up), automatically scales up to match the player's level. Base health, base abilities, base skills, HP multiplier, and per-level growth are all customizable in `config.json`.
 - **Non-Permanent Death & Universal Doctor Revival**: If your dog falls in combat, he stays downed until you talk to **any doctor** in the game (e.g., Dr. Pasquale at SGS, Dr. Mordre, Dr. Oliver, Formedicator, etc.) and select `"My dog is hurt! Can you heal him?"` to revive and respawn him at full health beside you (also works to heal an injured dog).
-- **Single Active Companion Swap**: When `HumanCompanion` is also enabled, only **one** companion follows you at a time. Recruiting or telling Rex to follow automatically sends your active human companion back to SGS Level 5 (preserving their HP, gear, and inventory), and vice versa.
+- **Single Active Companion Swap**: When `HumanCompanion` is also enabled, only **one** companion follows you at a time. Recruiting or telling Rex to follow sends your active human companion home (by default, the SGS Level 3 cantina) with their HP, gear, and inventory preserved.
 
 Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config.json`):
 
@@ -298,7 +298,9 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
 
 ### 5. `HumanCompanion`
 
-Adds a recruitable, build-defined human companion waiting at **South Gate Station, Level 5 (`StationAlpha-Level5`)** near your quarters — starting with the **Gunslinger** archetype (**Vance**, configurable Male/Female) on an extensible config-driven archetype system. Uses Underrail's native modular player sprite pipeline (`player` / `player_female`) so every armor, helmet/goggles, boots, shield, and pistol you equip renders **live in the game world**, without ever spawning a second player entity.
+Look for **SGS Gunslinger** near **Vencel** in the **South Gate Station Level 3 cantina** (`StationAlpha-Level3`, Commons and Cantina). After recruitment, the default companion goes by **Vance**. The configurable Gunslinger build uses Underrail's native modular player sprites (`player` / `player_female`) to display equipped gear.
+
+**Upgrading from v1.17.0:** The installer preserves existing settings. To move the companion from the old Level 5 location, set `HomeZone` to `StationAlpha-Level3` in `UnderrailMods/Modules/HumanCompanion/config.json` before launching the game. Update both `UnderrailModFramework.dll` and `HumanCompanion.dll` for the inventory initialization fix.
 
 **Features:**
 - **Native Side-by-Side Paperdoll & Inventory UI**: Talk to your companion and choose `"Let's check your equipment and inventory."` to open Underrail's native character paperdoll + inventory window (`evh`) on the left alongside your own inventory on the right. Drag-and-drop or shift-click weapons, armor, headgear, boots, belts, energy shields, ammo, grenades, and medical hypos directly onto them — visual sprites update immediately in the world!
@@ -306,7 +308,7 @@ Adds a recruitable, build-defined human companion waiting at **South Gate Statio
   - **Gunslinger Default Build**: 40-point Level-1 abilities (`STR 5, DEX 9, AGI 7, CON 5, PER 8, WIL 3, INT 3`), focused skills (`Guns 15, Dodge 15, Evasion 15, Stealth 10, Throwing 5` scaling `+5` per level), player-style ability point progression (`+1` at Levels `4, 8, 12, 16, 20, 24` in configurable order), and **14 level-gated Gunslinger feats** (`Aimed Shot`, `Gunslinger`, `Nimble`, `Kneecap Shot`, `Point Shot`, `Recklessness`, `Rapid Fire`, `Steadfast Aim`, `Sharpshooter`, `Quick Pockets`, `Sprint`, `Critical Power`, `Execute`, `Uncanny Dodge`).
   - **Weapon & Armor Enforcement**: Weapon slots enforce `AllowedWeaponSubtypes` (all 11 pistol subtypes — 5mm, 7.62mm, 9mm, .44, Laser, Plasma, Chemical Blob, Electro, Sonic — by default), and the armor slot enforces `MaxArmorPenaltyPercent` (default `35%`). Attempting to equip disallowed gear is cleanly blocked with a combat log explanation.
 - **Real Ammo & Consumables**: Uses real ammunition and consumables placed in their inventory and quickslots (starts with a `Beretta99` pistol, `ShirtAndPants`, `30x` 9mm Standard ammo, and `2x` Health Hypos).
-- **Single-Active-Companion Automatic Swap**: Only **one** companion accompanies you at a time. Recruiting or telling Vance to follow automatically dismisses `DogCompanion` (Rex) back to SGS Level 5 (saving HP and pack cleanly), and vice versa.
+- **Single-Active-Companion Automatic Swap**: Recruiting or telling Vance to follow sends Rex back to your SGS Level 5 quarters. Switching to Rex sends Vance to `HomeZone`. Both retain their HP and belongings.
 - **Full Companion Quality of Life**: Native character-sheet command dialogue (showing Level, HP, active weapon, abilities, skills, active feats, and gear restrictions), cross-zone & save-game persistence of all equipped slots and inventory, synchronized Stealth Mode, combat retreat hotkey (`K`), Jet Ski / vehicle auto-despawn & respawn, Core City Gauntlet reception waiting (`cc13`), false Game-Over guard, safe gear protection on death (`DropGearOnDeath: false` by default), and universal quest-safe doctor revival.
 
 Configuration file (auto-generated at `UnderrailMods/Modules/HumanCompanion/config.json`):
@@ -318,7 +320,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/HumanCompanion/conf
   "Archetype": "Gunslinger",
   "Gender": "Male",
   "BlueprintPath": "locale\\creatures\\generichumans\\sgsoldier1",
-  "HomeZone": "StationAlpha-Level5",
+  "HomeZone": "StationAlpha-Level3",
   "FollowDistance": 2.5,
   "KiteDistance": 4,
   "ScaleWithPlayerLevel": true,
@@ -398,7 +400,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/HumanCompanion/conf
 ```
 
 - **`CompanionName` / `UnrecruitedName` / `Archetype` / `Gender`**: Companion identity, build label, and modular sprite gender (`"Male"` or `"Female"`).
-- **`HomeZone`** *(default `"StationAlpha-Level5"`)*: Zone where the companion spawns before recruitment and returns when dismissed or swapped out.
+- **`HomeZone`** *(default `"StationAlpha-Level3"`)*: Zone where the companion spawns before recruitment and returns when dismissed or swapped out. The default uses a free tile near Vencel's waypoint (`global:sgs_vencel`). Other zones use the `start` waypoint or a free tile near the player.
 - **`KiteDistance`** *(default `4`)*: Preferred tile distance maintained from melee enemies by the humanoid ranged combat AI (`humanSoldier`).
 - **`ScaleWithPlayerLevel` / `BaseLevel` / `BaseHealth` / `SkillPointsPerLevel` / `EnableAbilityPointProgression` / `AbilityPointOrder` / `HealthMultiplier`**: Same player-style scaling system as `DogCompanion`.
 - **`BaseAbilities` & `BaseSkills`**: Full archetype stat distribution; skills not listed in `BaseSkills` are zeroed so the companion stays strictly within their build.

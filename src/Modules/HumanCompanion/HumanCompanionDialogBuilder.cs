@@ -154,10 +154,10 @@ namespace HumanCompanion
             }
 
             object dismissReply = api.CreateDialogNode(
-                "\"Alright, I'll head back to SGS Level 5 and keep my gear ready if you need me.\"",
+                "\"Alright, I'll head back to " + config.HomeDescription + " and keep my gear ready if you need me.\"",
                 npcActor, playerActor);
             api.AddResponseChoice(dismissReply, "See you at base.", null, null);
-            api.AddResponseChoice(recruitedRoot, "Head back to SGS Level 5 for now.", TagDismissHome, dismissReply);
+            api.AddResponseChoice(recruitedRoot, "Head back to " + config.HomeDescription + " for now.", TagDismissHome, dismissReply);
 
             api.AddResponseChoice(recruitedRoot, "Nothing right now. Let's keep moving.", null, null);
 
