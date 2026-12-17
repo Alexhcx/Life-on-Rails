@@ -28,6 +28,10 @@ namespace UnderrailModFramework
     /// </summary>
     public sealed class UnderrailHumanCompanionApi
     {
+        public const string Hawker5mm = @"Crafted\Hawker5mm";
+        public const string RathoundLeatherArmor = @"Crafted\RathoundLeatherArmor";
+        public const string Standard5mm = @"Ammo\Caliber_5_Std";
+
         public bool IsInitialized { get; private set; }
         public bool HasEquipmentUiApi { get; private set; }
 
@@ -44,6 +48,8 @@ namespace UnderrailModFramework
         // Visuals (amc, efk)
         private FieldInfo _amcSpriteModelField;        // amc::j (string: "player" / "player_female")
         private MethodInfo _amcRefreshVisualsMethod;   // amc::s()
+        private MethodInfo _amcRefreshPortraitMethod;  // amc::a5() updates the cached portrait
+        private MethodInfo _efkSetPortraitMethod;      // efk::d(string)
         private FieldInfo _efkGenderField;             // efk::e (Gender enum)
         private Type _genderEnumType;
 
@@ -89,6 +95,12 @@ namespace UnderrailModFramework
         private MethodInfo _cohSetCountMethod;         // coh::agh(int)
         private MethodInfo _cohGetDefMethod;           // coh::agj() -> bk3
         private MethodInfo _bk3GetNameMethod;          // bk3::az() -> string
+        private MethodInfo _createComponentMethod;     // y8::a(string, int?)
+        private MethodInfo _craftPistolMethod;         // ezh::by(efk, Dictionary<string, coh>, out string)
+        private MethodInfo _craftLeatherMethod;        // d82::by(efk, Dictionary<string, coh>, out string)
+        private MethodInfo _getMagazineMethod;         // cd1::b()
+        private MethodInfo _getMagazineSizeMethod;     // bke::f()
+        private object _standard5mmAmmoType;
 
         private Type _cd1Type;                         // Weapon item instance
         private Type _c8dType;                         // Armor suit item instance
@@ -111,7 +123,8 @@ namespace UnderrailModFramework
         private MethodInfo _ctuResolveMethod;          // TypedObjectReference<ai8>::ao() -> ai8
 
         // Native Equipment & Inventory Window (evh, ci3, dka, amm, euz)
-        private MethodInfo _getPlayfieldServiceMethod; // bpo::GetService<d6j>()
+        private MethodInfo _getUiServiceMethod;        // bpo::GetService<ps>() -> dka
+        private MethodInfo _dkaCloseOverlaysMethod;    // dka::d()
         private MethodInfo _dkaGetRootUiMethod;        // dka::ac() -> ci3
         private MethodInfo _dkaOpenPlayerInvMethod;    // dka::alv()
         private ConstructorInfo _evhCtor;              // evh::.ctor(efk)
@@ -196,6 +209,8 @@ namespace UnderrailModFramework
                 // Visuals
                 _amcSpriteModelField = amcType.GetField("j", Any);
                 _amcRefreshVisualsMethod = amcType.GetMethod("s", Any, null, Type.EmptyTypes, null);
+                _amcRefreshPortraitMethod = amcType.GetMethod("a5", Any, null, Type.EmptyTypes, null);
+                _efkSetPortraitMethod = efkType.GetMethod("d", Any, null, new[] { typeof(string) }, null);
                 _efkGenderField = efkType.GetField("e", Any);
 
                 // AI
@@ -239,6 +254,14 @@ namespace UnderrailModFramework
                 _cohSetCountMethod = cohType.GetMethod("agh", AnyFlat, null, new[] { typeof(int) }, null);
                 _cohGetDefMethod = cohType.GetMethod("agj", AnyFlat, null, Type.EmptyTypes, null);
                 _bk3GetNameMethod = bk3Type.GetMethod("az", AnyFlat, null, Type.EmptyTypes, null);
+                _createComponentMethod = ReqType("y8").GetMethod("a", Any, null, new[] { typeof(string), typeof(int?) }, null);
+                Type partsType = typeof(Dictionary<,>).MakeGenericType(typeof(string), cohType);
+                Type[] recipeArgs = { efkType, partsType, typeof(string).MakeByRefType() };
+                _craftPistolMethod = ReqType("ezh").GetMethod("by", Any, null, recipeArgs, null);
+                _craftLeatherMethod = ReqType("d82").GetMethod("by", Any, null, recipeArgs, null);
+                _getMagazineMethod = _cd1Type.GetMethod("b", Any, null, Type.EmptyTypes, null);
+                _getMagazineSizeMethod = bkeType.GetMethod("f", Any, null, Type.EmptyTypes, null);
+                _standard5mmAmmoType = Enum.Parse(ReqType("TimelapseVertigo.Rules.Items.AmmoType"), "Caliber_5_Std");
 
                 _cd1GetDefMethod = _cd1Type.GetMethod("fu", AnyFlat, null, Type.EmptyTypes, null);
                 _eufGetWeaponSubtypeMethod = eufType.GetMethod("d", Any, null, new[] { bkeType }, null);
@@ -259,6 +282,8 @@ namespace UnderrailModFramework
 
                 Req("amc::j", _amcSpriteModelField);
                 Req("amc::s()", _amcRefreshVisualsMethod);
+                Req("amc::a5()", _amcRefreshPortraitMethod);
+                Req("efk::d(string)", _efkSetPortraitMethod);
                 Req("efk::e", _efkGenderField);
                 Req("bm6::g", _bm6BehaviorNameField);
                 Req("bm6::h", _bm6TacticNameField);
@@ -280,6 +305,14 @@ namespace UnderrailModFramework
                 Req("c1e::pk()", _slotGetItemMethod);
                 Req("c1e::pl(coh)", _slotSetItemMethod);
                 Req("ez2::a(string)", _createItemMethod);
+                Req("coh::agg()", _cohGetCountMethod);
+                Req("coh::agh(int)", _cohSetCountMethod);
+                Req("y8::a(string, int?)", _createComponentMethod);
+                Req("ezh::by", _craftPistolMethod);
+                Req("d82::by", _craftLeatherMethod);
+                Req("cd1::b()", _getMagazineMethod);
+                Req("cd1::fu()", _cd1GetDefMethod);
+                Req("bke::f()", _getMagazineSizeMethod);
                 Req("euf::d(bke)", _eufGetWeaponSubtypeMethod);
                 Req("eya::h()", _eyaGetArmorPenaltyMethod);
                 Req("ck::a", _ckFeatDictField);
@@ -302,7 +335,7 @@ namespace UnderrailModFramework
             try
             {
                 Type bpoType = _gameAsm.GetType("bpo", false);
-                Type d6jType = _gameAsm.GetType("d6j", false);
+                Type uiServiceType = _gameAsm.GetType("ps", false);
                 Type dkaType = _gameAsm.GetType("dka", false);
                 Type evhType = _gameAsm.GetType("evh", false);
                 Type ammType = _gameAsm.GetType("amm", false);
@@ -310,7 +343,8 @@ namespace UnderrailModFramework
                 Type b25Type = _gameAsm.GetType("b25", false);
                 Type esjType = _gameAsm.GetType("esj", false);
 
-                if (bpoType == null || d6jType == null || dkaType == null || evhType == null ||
+                if (bpoType == null || uiServiceType == null || dkaType == null || evhType == null ||
+                    !uiServiceType.IsAssignableFrom(dkaType) ||
                     ammType == null || euzType == null || esjType == null)
                 {
                     return;
@@ -320,12 +354,13 @@ namespace UnderrailModFramework
                 {
                     if (m.Name == "GetService" && m.IsGenericMethodDefinition && m.GetParameters().Length == 0)
                     {
-                        _getPlayfieldServiceMethod = m.MakeGenericMethod(d6jType);
+                        _getUiServiceMethod = m.MakeGenericMethod(uiServiceType);
                         break;
                     }
                 }
 
                 _dkaGetRootUiMethod = dkaType.GetMethod("ac", any, null, Type.EmptyTypes, null);
+                _dkaCloseOverlaysMethod = dkaType.GetMethod("d", any, null, Type.EmptyTypes, null);
                 _dkaOpenPlayerInvMethod = dkaType.GetMethod("alv", any, null, Type.EmptyTypes, null);
                 ClosePlayerInventoryMethod = dkaType.GetMethod("alw", any, null, Type.EmptyTypes, null);
 
@@ -365,12 +400,17 @@ namespace UnderrailModFramework
                 }
 
                 HasEquipmentUiApi =
-                    _getPlayfieldServiceMethod != null &&
+                    _getUiServiceMethod != null &&
+                    _dkaCloseOverlaysMethod != null &&
                     _dkaGetRootUiMethod != null &&
                     _dkaOpenPlayerInvMethod != null &&
+                    ClosePlayerInventoryMethod != null &&
                     _evhCtor != null &&
                     _evhOwnerCharField != null &&
                     _euzAddChildMethod != null &&
+                    _euzRemoveChildMethod != null &&
+                    _euzGetSizeMethod != null &&
+                    _esjHeightField != null &&
                     _euzGetParentMethod != null &&
                     _euzSetPosMethod != null &&
                     _euzSetTitleMethod != null &&
@@ -396,6 +436,9 @@ namespace UnderrailModFramework
             {
                 object genderVal = Enum.ToObject(_genderEnumType, isFemale ? 1 : 0);
                 _efkGenderField.SetValue(efk, genderVal);
+                // Without an explicit portrait the game uses the sprite key ("player") as a face.
+                _efkSetPortraitMethod.Invoke(efk, new object[] { isFemale ? "cmn_f1" : "drifter" });
+                _amcRefreshPortraitMethod.Invoke(amc, null);
             }
             _amcSpriteModelField.SetValue(amc, isFemale ? "player_female" : "player");
             _amcRefreshVisualsMethod.Invoke(amc, null);
@@ -435,9 +478,52 @@ namespace UnderrailModFramework
         // Equipment Slots, Inventory, & Item Inspection
         // =====================================================================
 
+        // These two items have no library entry. Use the native recipes with fixed starter
+        // quality and no crafter so player feats cannot change the results.
+        private object CraftStarterItem(MethodInfo recipe, Dictionary<string, string> components)
+        {
+            const int quality = 20;
+            IDictionary parts = (IDictionary)Activator.CreateInstance(recipe.GetParameters()[1].ParameterType);
+            foreach (var part in components)
+            {
+                object component = _createComponentMethod.Invoke(null, new object[] { part.Value, quality });
+                if (component == null) throw new InvalidOperationException("Missing component: " + part.Value);
+                parts.Add(part.Key, component);
+            }
+            object[] args = { null, parts, null };
+            object result = recipe.Invoke(Activator.CreateInstance(recipe.DeclaringType, true), args);
+            if (result == null) throw new InvalidOperationException("Starter recipe failed: " + args[2]);
+            return result;
+        }
+
+        public int LoadHawkerMagazine(object weapon, int availableRounds)
+        {
+            if (availableRounds <= 0 || GetWeaponSubtypeName(weapon) != "Pistol_5") return 0;
+            IList magazine = (IList)_getMagazineMethod.Invoke(weapon, null);
+            object definition = _cd1GetDefMethod.Invoke(weapon, null);
+            int capacity = (int)_getMagazineSizeMethod.Invoke(definition, null);
+            int count = Math.Min(availableRounds, Math.Max(0, capacity - magazine.Count));
+            for (int i = 0; i < count; i++) magazine.Add(_standard5mmAmmoType);
+            return count;
+        }
+
         public object CreateItem(string relativePath, int stackCount = 1)
         {
             if (string.IsNullOrEmpty(relativePath) || _createItemMethod == null) return null;
+            if (string.Equals(relativePath, Hawker5mm, StringComparison.OrdinalIgnoreCase))
+            {
+                return CraftStarterItem(_craftPistolMethod, new Dictionary<string, string>
+                {
+                    { "frame", @"Weapons\PistolFrame1" }, { "barrel", @"Weapons\Barrel5" }
+                });
+            }
+            if (string.Equals(relativePath, RathoundLeatherArmor, StringComparison.OrdinalIgnoreCase))
+            {
+                return CraftStarterItem(_craftLeatherMethod, new Dictionary<string, string>
+                {
+                    { "leather", @"Leather\RathoundLeather" }
+                });
+            }
             try
             {
                 object coh = _createItemMethod.Invoke(null, new object[] { relativePath });
@@ -704,6 +790,22 @@ namespace UnderrailModFramework
             }
         }
 
+        public bool HasOriginalStarterSupplies(object savedDcw)
+        {
+            if (savedDcw == null) return false;
+            IList items = (IList)_dcwGetItemsMethod.Invoke(savedDcw, null);
+            if (items == null || items.Count != 2) return false;
+            bool ammo = false, medicine = false;
+            foreach (object item in items)
+            {
+                if (item == null) return false;
+                int count = (int)_cohGetCountMethod.Invoke(item, null);
+                if (count == 30 && GetItemDisplayName(item) == "9mm Standard Round") ammo = true;
+                if (count == 2 && GetItemDisplayName(item) == "Health Hypo") medicine = true;
+            }
+            return ammo && medicine;
+        }
+
         public void AddItemToInventory(object efk, object coh)
         {
             if (efk == null || coh == null) return;
@@ -829,14 +931,15 @@ namespace UnderrailModFramework
             {
                 CloseCompanionEquipmentWindow();
 
-                object dka = _getPlayfieldServiceMethod.Invoke(null, null);
-                if (dka == null) return false;
-
-                // Open player's own inventory window on the right side
-                _dkaOpenPlayerInvMethod.Invoke(dka, null);
+                object dka = _getUiServiceMethod.Invoke(null, null);
+                if (!_dkaGetRootUiMethod.DeclaringType.IsInstanceOfType(dka)) return false;
 
                 object ci3 = _dkaGetRootUiMethod.Invoke(dka, null);
                 if (ci3 == null) return false;
+
+                // Match the native container flow: dismiss the dialogue before opening either inventory.
+                _dkaCloseOverlaysMethod.Invoke(dka, null);
+                _dkaOpenPlayerInvMethod.Invoke(dka, null);
 
                 object evh = _evhCtor.Invoke(new[] { companionEfk });
                 if (evh == null) return false;
@@ -857,10 +960,10 @@ namespace UnderrailModFramework
                 object pt = _pointCtor.Invoke(new object[] { 10, yPos });
                 _euzSetPosMethod.Invoke(evh, new[] { pt });
 
+                if (!(bool)_euzAddChildMethod.Invoke(ci3, new[] { evh })) return false;
                 _activeCompanionWindow = evh;
                 _activeCompanionWindowOwnerEfk = companionEfk;
 
-                _euzAddChildMethod.Invoke(ci3, new[] { evh });
                 UpdateCompanionWindowTitle(evh, customTitlePrefix);
                 return true;
             }
@@ -887,9 +990,8 @@ namespace UnderrailModFramework
             {
                 try
                 {
-                    object dka = _getPlayfieldServiceMethod.Invoke(null, null);
-                    object ci3 = dka != null ? _dkaGetRootUiMethod.Invoke(dka, null) : null;
-                    if (ci3 != null) _euzRemoveChildMethod.Invoke(ci3, new[] { win });
+                    object parent = _euzGetParentMethod.Invoke(win, null);
+                    if (parent != null) _euzRemoveChildMethod.Invoke(parent, new[] { win });
                 }
                 catch { }
             }

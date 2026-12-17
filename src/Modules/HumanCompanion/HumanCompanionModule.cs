@@ -12,7 +12,7 @@ namespace HumanCompanion
         private const string CompanionId = "HumanCompanion";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Human Companion"; } }
-        public string Version { get { return "1.0.1"; } }
+        public string Version { get { return "1.0.2"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -400,19 +400,33 @@ namespace HumanCompanion
             api.RemoveGlobalProperty(KeyInventory);
         }
 
+        private static bool NeedsStarterGear(UnderrailCompanionApi api, UnderrailHumanCompanionApi hc)
+        {
+            if (!api.GetGlobalBool(KeyGearInitialized, false)) return true;
+            // A pre-recruitment save may already contain the previous default outfit.
+            // Never reset a recruited companion's gear, including deliberately empty slots.
+            if (IsRecruited(api) || _config.StarterWeaponPath != UnderrailHumanCompanionApi.Hawker5mm
+                || _config.StarterArmorPath != UnderrailHumanCompanionApi.RathoundLeatherArmor) return false;
+            foreach (string slot in EquipSlotKeys)
+            {
+                if (slot != "armor" && slot != "weapon0" && api.GetGlobalObject(KeyEquipPrefix + slot) != null) return false;
+            }
+            return hc.HasOriginalStarterSupplies(api.GetGlobalObject(KeyInventory))
+                && hc.GetItemDisplayName(api.GetGlobalObject(KeyEquipPrefix + "weapon0")) == "Bieretta 99"
+                && hc.GetItemDisplayName(api.GetGlobalObject(KeyEquipPrefix + "armor")) == "Shirt & Pants";
+        }
+
         private static void RestoreOrInitializeEquipment(UnderrailCompanionApi api, UnderrailHumanCompanionApi hc, object efk)
         {
             if (api == null || hc == null || efk == null) return;
 
-            hc.ClearAllEquipmentAndInventory(efk);
-
-            bool gearInitialized = api.GetGlobalBool(KeyGearInitialized, false);
-            if (!gearInitialized)
+            if (NeedsStarterGear(api, hc))
             {
                 var starterSlots = new Dictionary<string, object>();
+                object wep = null;
                 if (!string.IsNullOrEmpty(_config.StarterWeaponPath))
                 {
-                    object wep = hc.CreateItem(_config.StarterWeaponPath, 1);
+                    wep = hc.CreateItem(_config.StarterWeaponPath, 1);
                     if (wep != null) starterSlots["weapon0"] = wep;
                 }
                 if (!string.IsNullOrEmpty(_config.StarterArmorPath))
@@ -420,23 +434,33 @@ namespace HumanCompanion
                     object armor = hc.CreateItem(_config.StarterArmorPath, 1);
                     if (armor != null) starterSlots["armor"] = armor;
                 }
-                hc.ApplyEquipmentSlots(efk, starterSlots);
-
+                var supplies = new List<object>();
                 if (_config.StarterInventoryItems != null)
                 {
                     for (int i = 0; i < _config.StarterInventoryItems.Count; i++)
                     {
                         StarterItemEntry entry = _config.StarterInventoryItems[i];
                         if (entry == null || string.IsNullOrEmpty(entry.ItemPath)) continue;
-                        object item = hc.CreateItem(entry.ItemPath, entry.Count);
-                        if (item != null) hc.AddItemToInventory(efk, item);
+                        int count = entry.Count;
+                        if (string.Equals(_config.StarterWeaponPath, UnderrailHumanCompanionApi.Hawker5mm, StringComparison.OrdinalIgnoreCase)
+                            && string.Equals(entry.ItemPath, UnderrailHumanCompanionApi.Standard5mm, StringComparison.OrdinalIgnoreCase))
+                        {
+                            count -= hc.LoadHawkerMagazine(wep, count);
+                        }
+                        if (count <= 0) continue;
+                        object item = hc.CreateItem(entry.ItemPath, count);
+                        if (item != null) supplies.Add(item);
                     }
                 }
 
+                hc.ClearAllEquipmentAndInventory(efk);
+                hc.ApplyEquipmentSlots(efk, starterSlots);
+                foreach (object item in supplies) hc.AddItemToInventory(efk, item);
                 SaveCompanionEquipmentAndInventory(api, hc, efk);
                 return;
             }
 
+            hc.ClearAllEquipmentAndInventory(efk);
             var savedSlots = new Dictionary<string, object>();
             for (int i = 0; i < EquipSlotKeys.Length; i++)
             {
@@ -1010,6 +1034,11 @@ namespace HumanCompanion
                 _lastSpawnedEfk = efk;
                 _lastSpawnedCharGuid = api.GetCharacterGuid(efk);
 
+                if (!recruited && NeedsStarterGear(api, hc))
+                {
+                    RestoreOrInitializeEquipment(api, hc, efk);
+                }
+
                 int targetLevel = ComputeTargetLevel(api);
                 float cur, max;
                 api.GetHealth(efk, out cur, out max);
@@ -1190,8 +1219,9 @@ namespace HumanCompanion
                     }
                 }
 
-                // Synchronized native Stealth Mode
-                if (_config.MatchPlayerStealth && IsFollowing(api) && api.HasStealthApi && !gameApi.IsInCombat() && !api.IsCharacterInCombat(efk))
+                // Keep stealth changes from locking equipment while the player is managing gear.
+                if (_config.MatchPlayerStealth && hc.ActiveCompanionWindow == null && IsFollowing(api)
+                    && api.HasStealthApi && !gameApi.IsInCombat() && !api.IsCharacterInCombat(efk))
                 {
                     bool playerStealthed = api.IsPlayerInStealth();
                     if (!_lastSyncedPlayerStealth.HasValue || _lastSyncedPlayerStealth.Value != playerStealthed)
@@ -1949,7 +1979,10 @@ namespace HumanCompanion
             object efk = GetCharacterFromEntity(gameApi, api, comp);
             if (efk == null) return;
 
-            hc.OpenCompanionEquipmentWindow(efk, _config.CompanionName + "'s Gear");
+            if (!hc.OpenCompanionEquipmentWindow(efk, _config.CompanionName + "'s Gear"))
+            {
+                PostLog("Could not open " + _config.CompanionName + "'s equipment window.", 255, 160, 90);
+            }
         }
 
         private static void HandleSetFollowing(UnderrailCompanionApi api, UnderrailHumanCompanionApi hc, bool follow)

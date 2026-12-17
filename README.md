@@ -300,14 +300,14 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
 
 Look for **SGS Gunslinger** near **Vencel** in the **South Gate Station Level 3 cantina** (`StationAlpha-Level3`, Commons and Cantina). After recruitment, the default companion goes by **Vance**. The configurable Gunslinger build uses Underrail's native modular player sprites (`player` / `player_female`) to display equipped gear.
 
-**Upgrading from v1.17.0:** The installer preserves existing settings. To move the companion from the old Level 5 location, set `HomeZone` to `StationAlpha-Level3` in `UnderrailMods/Modules/HumanCompanion/config.json` before launching the game. Update both `UnderrailModFramework.dll` and `HumanCompanion.dll` for the inventory initialization fix.
+**Upgrading from v1.17.0 or v1.17.1:** Update both `UnderrailModFramework.dll` and `HumanCompanion.dll`. The installer preserves existing settings. To use the new defaults, copy `HomeZone`, `StarterWeaponPath`, `StarterArmorPath`, and `StarterInventoryItems` from the example below into `UnderrailMods/Modules/HumanCompanion/config.json`. An unrecruited companion with the original default kit will receive the new gear. Recruited companions keep their saved equipment and inventory.
 
 **Features:**
 - **Native Side-by-Side Paperdoll & Inventory UI**: Talk to your companion and choose `"Let's check your equipment and inventory."` to open Underrail's native character paperdoll + inventory window (`evh`) on the left alongside your own inventory on the right. Drag-and-drop or shift-click weapons, armor, headgear, boots, belts, energy shields, ammo, grenades, and medical hypos directly onto them — visual sprites update immediately in the world!
 - **Archetype Build & Gear Restrictions**:
   - **Gunslinger Default Build**: 40-point Level-1 abilities (`STR 5, DEX 9, AGI 7, CON 5, PER 8, WIL 3, INT 3`), focused skills (`Guns 15, Dodge 15, Evasion 15, Stealth 10, Throwing 5` scaling `+5` per level), player-style ability point progression (`+1` at Levels `4, 8, 12, 16, 20, 24` in configurable order), and **14 level-gated Gunslinger feats** (`Aimed Shot`, `Gunslinger`, `Nimble`, `Kneecap Shot`, `Point Shot`, `Recklessness`, `Rapid Fire`, `Steadfast Aim`, `Sharpshooter`, `Quick Pockets`, `Sprint`, `Critical Power`, `Execute`, `Uncanny Dodge`).
   - **Weapon & Armor Enforcement**: Weapon slots enforce `AllowedWeaponSubtypes` (all 11 pistol subtypes — 5mm, 7.62mm, 9mm, .44, Laser, Plasma, Chemical Blob, Electro, Sonic — by default), and the armor slot enforces `MaxArmorPenaltyPercent` (default `35%`). Attempting to equip disallowed gear is cleanly blocked with a combat log explanation.
-- **Real Ammo & Consumables**: Uses real ammunition and consumables placed in their inventory and quickslots (starts with a `Beretta99` pistol, `ShirtAndPants`, `30x` 9mm Standard ammo, and `2x` Health Hypos).
+- **Portrait and starting gear**: Vance uses the built-in male `drifter` portrait before and after recruitment (`cmn_f1` for the female variant). He starts with a **5mm Hawker**, **Rathound Leather Armor**, and **30 standard 5mm rounds**: 20 loaded and 10 in reserve. Recruiting him keeps the same items. Stealth synchronization pauses while his equipment window is open.
 - **Single-Active-Companion Automatic Swap**: Recruiting or telling Vance to follow sends Rex back to your SGS Level 5 quarters. Switching to Rex sends Vance to `HomeZone`. Both retain their HP and belongings.
 - **Full Companion Quality of Life**: Native character-sheet command dialogue (showing Level, HP, active weapon, abilities, skills, active feats, and gear restrictions), cross-zone & save-game persistence of all equipped slots and inventory, synchronized Stealth Mode, combat retreat hotkey (`K`), Jet Ski / vehicle auto-despawn & respawn, Core City Gauntlet reception waiting (`cc13`), false Game-Over guard, safe gear protection on death (`DropGearOnDeath: false` by default), and universal quest-safe doctor revival.
 
@@ -383,11 +383,10 @@ Configuration file (auto-generated at `UnderrailMods/Modules/HumanCompanion/conf
     "Pistol_Sonic"
   ],
   "MaxArmorPenaltyPercent": 35,
-  "StarterWeaponPath": "Weapons\\Beretta99",
-  "StarterArmorPath": "Armor\\ShirtAndPants",
+  "StarterWeaponPath": "Crafted\\Hawker5mm",
+  "StarterArmorPath": "Crafted\\RathoundLeatherArmor",
   "StarterInventoryItems": [
-    { "ItemPath": "Ammo\\Caliber_9_Std", "Count": 30 },
-    { "ItemPath": "Consumables\\Medicine\\HealthHypo", "Count": 2 }
+    { "ItemPath": "Ammo\\Caliber_5_Std", "Count": 30 }
   ],
   "MatchPlayerStealth": true,
   "HealOnZoneTransition": false,
@@ -407,7 +406,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/HumanCompanion/conf
 - **`LevelFeats`**: Ordered list of `{ "Level": N, "Feat": "Feat Name" }` entries unlocked automatically as the companion reaches each level.
 - **`AllowedWeaponSubtypes`**: List of Underrail `WeaponSubtype` enum names permitted in the companion's weapon slots (empty array allows any weapon).
 - **`MaxArmorPenaltyPercent`** *(default `35`)*: Maximum allowed armor penalty percentage (`0`–`100`) for armor equipped in the companion's body slot.
-- **`StarterWeaponPath` / `StarterArmorPath` / `StarterInventoryItems`**: Initial gear and supplies created the first time the companion spawns on a save.
+- **`StarterWeaponPath` / `StarterArmorPath` / `StarterInventoryItems`**: Initial gear and supplies. `Crafted\Hawker5mm` and `Crafted\RathoundLeatherArmor` use the game's recipes with quality 20 components. Other paths refer to regular game items. For the Hawker, the `Ammo\Caliber_5_Std` count includes the rounds loaded at spawn.
 - **`DropGearOnDeath`** *(default `false`)*: When `false`, the companion's equipped gear and inventory are preserved safely for doctor revival (and vanilla blueprint drops are always suppressed). When `true`, their personal gear and inventory drop onto their corpse to be recovered.
 - **`MatchPlayerStealth` / `HealOnZoneTransition` / `ShowCombatLogMessages` / `DoctorHealDialogLine` / `RetreatHotkey` / `RetreatPlayerBark`**: Same survival and convenience controls as `DogCompanion`.
 
