@@ -2,7 +2,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Reflection;
+using System.Text.RegularExpressions;
 
 namespace UnderrailModFramework
 {
@@ -463,7 +465,37 @@ namespace UnderrailModFramework
             return autoUpdate || randomGear;
         }
 
+        private static string DefaultPortraitId(bool isFemale)
+        {
+            return isFemale ? "cmn_f1" : "drifter";
+        }
+
+        public string ResolvePortraitId(string gameDirectory, string portrait, bool isFemale)
+        {
+            if (string.IsNullOrWhiteSpace(portrait)) return DefaultPortraitId(isFemale);
+
+            // Underrail indexes built-in portraits by the base name of each *_l texture.
+            string id = portrait.Trim().ToLowerInvariant();
+            if (Regex.IsMatch(id, "^[a-z0-9_]+$"))
+            {
+                string root = Path.Combine(gameDirectory, "data", "portraits");
+                foreach (string folder in new[] { "male", "female", "genderless" })
+                {
+                    if (File.Exists(Path.Combine(root, folder, id + "_l.xnb"))) return id;
+                }
+            }
+
+            string fallback = DefaultPortraitId(isFemale);
+            _logger.Warn("Unknown portrait ID '" + id + "'; using '" + fallback + "'.");
+            return fallback;
+        }
+
         public void SetHumanVisualModel(object amc, bool isFemale)
+        {
+            SetHumanVisualModel(amc, isFemale, DefaultPortraitId(isFemale));
+        }
+
+        public void SetHumanVisualModel(object amc, bool isFemale, string portraitId)
         {
             if (amc == null) return;
             object efk = _gameApi.GetCharacterFromAspect(amc);
@@ -472,7 +504,7 @@ namespace UnderrailModFramework
                 object genderVal = Enum.ToObject(_genderEnumType, isFemale ? 1 : 0);
                 _efkGenderField.SetValue(efk, genderVal);
                 // Without an explicit portrait the game uses the sprite key ("player") as a face.
-                _efkSetPortraitMethod.Invoke(efk, new object[] { isFemale ? "cmn_f1" : "drifter" });
+                _efkSetPortraitMethod.Invoke(efk, new object[] { portraitId });
                 _amcRefreshPortraitMethod.Invoke(amc, null);
             }
             _amcSpriteModelField.SetValue(amc, isFemale ? "player_female" : "player");
