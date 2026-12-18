@@ -8,7 +8,8 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $distDir = Join-Path $root "dist"
 
-if (-not (Test-Path (Join-Path $distDir "UnderrailModLoader.exe"))) {
+if (-not (Test-Path (Join-Path $distDir "UnderrailModLoader.exe")) -or
+    -not (Test-Path (Join-Path $distDir "UnderrailMods\Modules\gunslingerAlly\gunslingerAlly.dll"))) {
     Write-Host "dist\ has not been built yet. Running build.ps1..."
     & (Join-Path $root "build.ps1")
 }
@@ -31,6 +32,7 @@ Copy-Item (Join-Path $srcMods "lib\*") -Destination (Join-Path $dstMods "lib") -
 # Copy modules while preserving existing config.json files unless -OverwriteConfigs is set
 $modDirs = Get-ChildItem (Join-Path $srcMods "Modules") -Directory
 foreach ($mDir in $modDirs) {
+    if ($mDir.Name -eq "HumanCompanion") { continue }
     $targetModDir = Join-Path $dstMods ("Modules\" + $mDir.Name)
     New-Item -ItemType Directory -Force -Path $targetModDir | Out-Null
 
@@ -41,6 +43,33 @@ foreach ($mDir in $modDirs) {
             continue
         }
         Copy-Item $file.FullName -Destination $dstFile -Force
+    }
+}
+
+# Preserve the old companion settings and retire the duplicate DLL after its replacement is installed.
+$legacyDir = Join-Path $dstMods "Modules\HumanCompanion"
+$newDir = Join-Path $dstMods "Modules\gunslingerAlly"
+if (Test-Path $legacyDir) {
+    $oldConfig = Join-Path $legacyDir "config.json"
+    if ((Test-Path $oldConfig) -and -not (Test-Path (Join-Path $newDir "config.json"))) {
+        Move-Item -LiteralPath $oldConfig -Destination $newDir
+    }
+    $oldDll = Join-Path $legacyDir "HumanCompanion.dll"
+    if (Test-Path $oldDll) { Remove-Item -LiteralPath $oldDll }
+    if (-not (Get-ChildItem -LiteralPath $legacyDir -Force)) { Remove-Item -LiteralPath $legacyDir }
+}
+
+$registry = Join-Path $dstMods "modules.json"
+if (Test-Path $registry) {
+    $settings = Get-Content -LiteralPath $registry -Raw -Encoding UTF8 | ConvertFrom-Json
+    $legacy = $settings.Modules | Where-Object Id -eq "HumanCompanion"
+    if ($legacy) {
+        if ($settings.Modules.Id -contains "gunslingerAlly") {
+            $settings.Modules = @($settings.Modules | Where-Object Id -ne "HumanCompanion")
+        } else {
+            $legacy.Id = "gunslingerAlly"
+        }
+        $settings | ConvertTo-Json -Depth 100 | Set-Content -LiteralPath $registry -Encoding UTF8
     }
 }
 
