@@ -12,7 +12,7 @@ namespace GunslingerAlly
         private const string CompanionId = "gunslingerAlly";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Gunslinger Ally"; } }
-        public string Version { get { return "1.5.0"; } }
+        public string Version { get { return "1.6.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -59,6 +59,7 @@ namespace GunslingerAlly
 
         private static ModContext _context;
         private static GunslingerAllyConfig _config;
+        private static string _portraitId;
         private static CompanionStatsSnapshot _blueprintBaseline;
         private static object _activeEntity;
         private static object _lastSpawnedEfk;
@@ -97,6 +98,7 @@ namespace GunslingerAlly
 
             UnderrailCompanionApi api = gameApi.Companion;
             UnderrailHumanCompanionApi hc = gameApi.HumanCompanion;
+            _portraitId = hc.ResolvePortraitId(context.GameDirectory, _config.Portrait, _config.IsFemale());
 
             api.RegisterCompanionController(Id, OnDismissedForAnotherCompanion);
             Type moduleType = typeof(GunslingerAllyModule);
@@ -273,7 +275,7 @@ namespace GunslingerAlly
 
             context.Logger.Info(string.Format(
                 CultureInfo.InvariantCulture,
-                "Patches applied! Name='{0}', Archetype='{1}', Gender='{2}', HomeZone='{3}', ScaleWithPlayer={4}, BaseHealth={5}, MaxArmorPenalty={6}%, AllowedWeapons={7}, LevelFeats={8}",
+                "Patches applied! Name='{0}', Archetype='{1}', Gender='{2}', HomeZone='{3}', ScaleWithPlayer={4}, BaseHealth={5}, MaxArmorPenalty={6}%, AllowedWeapons={7}, LevelFeats={8}, Portrait='{9}'",
                 _config.CompanionName,
                 _config.Archetype,
                 _config.Gender,
@@ -282,7 +284,8 @@ namespace GunslingerAlly
                 _config.BaseHealth,
                 _config.MaxArmorPenaltyPercent,
                 _config.AllowedWeaponSubtypes != null ? _config.AllowedWeaponSubtypes.Count : 0,
-                _config.LevelFeats != null ? _config.LevelFeats.Count : 0));
+                _config.LevelFeats != null ? _config.LevelFeats.Count : 0,
+                _portraitId));
         }
 
         public void Unload()
@@ -1131,7 +1134,7 @@ namespace GunslingerAlly
             }
 
             // Player-style dynamic modular visuals (armor/weapon/gender sprites!)
-            hc.SetHumanVisualModel(amc, _config.IsFemale());
+            hc.SetHumanVisualModel(amc, _config.IsFemale(), _portraitId);
 
             // Wire native dialogue & speech aspects
             api.AttachDialogAspect(entity, GunslingerAllyDialogBuilder.DialogModelName, GunslingerAllyDialogBuilder.ActorId);
@@ -1190,7 +1193,7 @@ namespace GunslingerAlly
                 _lastSyncedPlayerLevel = api.GetPlayerLevel();
             }
 
-            hc.SetHumanVisualModel(amc, _config.IsFemale());
+            hc.SetHumanVisualModel(amc, _config.IsFemale(), _portraitId);
             api.AttachDialogAspect(entity, GunslingerAllyDialogBuilder.DialogModelName, GunslingerAllyDialogBuilder.ActorId);
             api.EnsureSpeechAspect(entity);
             ConfigureCompanionBehavior(api, hc, entity, recruited && following);

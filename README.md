@@ -310,7 +310,7 @@ Look for **SGS Gunslinger** near **Vencel** in the **South Gate Station Level 3 
 - **Archetype Build & Gear Restrictions**:
   - **Gunslinger Default Build**: 40-point Level-1 abilities (`STR 5, DEX 9, AGI 7, CON 5, PER 8, WIL 3, INT 3`), focused skills (`Guns 10, Dodge 10, Evasion 10, Stealth 5, Throwing 5` scaling `+5` per level), player-style ability point progression (`+1` at Levels `4, 8, 12, 16, 20, 24` in configurable order), and **14 level-gated Gunslinger feats** (`Aimed Shot`, `Gunslinger`, `Nimble`, `Kneecap Shot`, `Point Shot`, `Recklessness`, `Rapid Fire`, `Steadfast Aim`, `Sharpshooter`, `Quick Pockets`, `Sprint`, `Critical Power`, `Execute`, `Uncanny Dodge`).
   - **Weapon & Armor Enforcement**: Weapon slots enforce `AllowedWeaponSubtypes` (all 11 pistol subtypes — 5mm, 7.62mm, 9mm, .44, Laser, Plasma, Chemical Blob, Electro, Sonic — by default), and the armor slot enforces `MaxArmorPenaltyPercent` (default `35%`). Attempting to equip disallowed gear is cleanly blocked with a combat log explanation.
-- **Portrait and starting gear**: Vance uses the built-in male `drifter` portrait before and after recruitment (`cmn_f1` for the female variant). He starts with a **5mm Hawker** (10–16 base damage), **Rathound Leather Armor**, and **50 standard 5mm rounds**: 20 loaded and 30 in reserve. Area activation skips the SGS soldier's random equipment and appearance updates. Recruitment keeps the same items.
+- **Portrait and starting gear**: `Portrait` sets Vance's face before and after recruitment, including in existing saves. He starts with a **5mm Hawker** (10–16 base damage), **Rathound Leather Armor**, and **50 standard 5mm rounds**: 20 loaded and 30 in reserve. Area activation skips the SGS soldier's random equipment and appearance updates. Recruitment keeps the same items.
 - **Stealth**: With `MatchPlayerStealth` enabled, Vance enters and exits stealth with you while following outside combat. He retries blocked attempts and respects the native cooldown if his stealth breaks. Synchronization pauses while his equipment window is open and resumes when it closes. His soldier AI cannot initiate stealth on its own.
 - **Single-Active-Companion Automatic Swap**: Recruiting or telling Vance to follow sends Rex back to your SGS Level 5 quarters. Switching to Rex sends Vance to `HomeZone`. Both retain their HP and belongings.
 - **Switch places with me.** After recruiting Vance, choose this dialogue option on foot outside combat to exchange tiles with him using Heavy Duty's native action. No spare tile is needed. If Vance was waiting, he waits at his new position.
@@ -325,6 +325,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/gunslingerAlly/conf
   "UnrecruitedName": "SGS Gunslinger",
   "Archetype": "Gunslinger",
   "Gender": "Male",
+  "Portrait": "",
   "BlueprintPath": "locale\\creatures\\generichumans\\sgsoldier1",
   "HomeZone": "StationAlpha-Level3",
   "FollowDistance": 2.5,
@@ -406,6 +407,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/gunslingerAlly/conf
 ```
 
 - **`CompanionName` / `UnrecruitedName` / `Archetype` / `Gender`**: Companion identity, build label, and modular sprite gender (`"Male"` or `"Female"`).
+- **`Portrait`** *(default `""`)*: Set a built-in portrait ID, e.g. `"Portrait": "xphw_gunsl"` for the Heavy Duty Gunslinger. Use the filename without `_l.xnb` from `data/portraits/male`, `female`, or `genderless`. IDs are case-insensitive and independent of `Gender` and `BlueprintPath`. Missing, empty or unknown IDs use `drifter` for Male or `cmn_f1` for Female. Restart the game and load your save to apply the change. Equipment, inventory and progress are preserved.
 - **`HomeZone`** *(default `"StationAlpha-Level3"`)*: Zone where the companion spawns before recruitment and returns when dismissed or swapped out. In `GunslingerAllyModule.cs`, `FindHomeSpot` targets one tile along the positive X axis from Vencel's waypoint (`global:sgs_vencel`). `SpawnCompanionAtHome` places Vance on the nearest free tile. Other zones use the `start` waypoint or a free tile near the player.
 - **`FollowDistance`** *(default `2.5`)*: Preferred distance in tiles between the companion and the player while following.
 - **`CarryWeightReduction`** *(default `100`)*: Subtracts this amount from Vance's native carry capacity, with a minimum of 1 before item bonuses. At Strength 5, the default reduces 150 to **50**. Equipped items count toward the total. Strength changes, gear bonuses, and the game's normal encumbrance penalties still apply. Set to `0` to restore the original capacity.

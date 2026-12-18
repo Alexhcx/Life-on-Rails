@@ -121,6 +121,7 @@ namespace GunslingerAlly
         [DataMember(Order = 2)] public string UnrecruitedName { get; set; }
         [DataMember(Order = 3)] public string Archetype { get; set; }
         [DataMember(Order = 4)] public string Gender { get; set; }
+        [DataMember(Order = 4)] public string Portrait { get; set; }
         [DataMember(Order = 5)] public string BlueprintPath { get; set; }
         [DataMember(Order = 6)] public string HomeZone { get; set; }
         [DataMember(Order = 7)] public float FollowDistance { get; set; }
@@ -166,6 +167,7 @@ namespace GunslingerAlly
             UnrecruitedName = "SGS Gunslinger";
             Archetype = "Gunslinger";
             Gender = "Male";
+            Portrait = string.Empty;
             BlueprintPath = @"locale\creatures\generichumans\sgsoldier1";
             HomeZone = CantinaZone;
             FollowDistance = 2.5f;
