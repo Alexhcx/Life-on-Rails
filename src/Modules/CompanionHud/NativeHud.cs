@@ -11,8 +11,10 @@ namespace CompanionHud
     {
         private const BindingFlags Instance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
         private readonly CompanionHudConfig _config;
-        public readonly MethodInfo BuildRoot, UpdateRoot, ToggleHud, DrawPanel, HitTestPanel, LocalPosition, ScreenPosition;
-        private readonly FieldInfo _player, _controller, _scale, _face, _effects, _entity, _x, _y, _height;
+        public readonly MethodInfo BuildRoot, UpdateRoot, ToggleHud, DrawPanel, HitTestPanel, LocalPosition;
+        public readonly FieldInfo PointY;
+        public int RowOffset { get; private set; }
+        private readonly FieldInfo _player, _controller, _scale, _face, _effects, _entity, _x, _height;
         private readonly ConstructorInfo _panelCtor, _pointCtor;
         private readonly MethodInfo _size, _move, _visible, _show, _enable, _parent, _children, _add, _remove, _hitTest;
         private readonly MethodInfo _setCharacter, _setEntity, _showLevelUp, _scaleEffects, _centerCamera;
@@ -55,11 +57,10 @@ namespace CompanionHud
             _addDoubleClick = Method(control, "i", _mouseHandler);
             _removeDoubleClick = Method(control, "q", _mouseHandler);
             LocalPosition = Method(control, "ah");
-            ScreenPosition = Method(control, "at");
             Type point = LocalPosition.ReturnType;
             _pointCtor = point.GetConstructor(new[] { typeof(int), typeof(int) });
             _x = Field(point, "X");
-            _y = Field(point, "Y");
+            PointY = Field(point, "Y");
             _size = Method(control, "a3");
             _height = Field(_size.ReturnType, "d");
             _move = Method(control, "g", point);
@@ -167,14 +168,15 @@ namespace CompanionHud
             foreach (object child in (IEnumerable)_children.Invoke(player, null))
             {
                 if (!(bool)_visible.Invoke(child, null)) continue;
-                int y = (int)_y.GetValue(LocalPosition.Invoke(child, null));
+                int y = (int)PointY.GetValue(LocalPosition.Invoke(child, null));
                 bottom = Math.Max(bottom, y + (int)_height.GetValue(_size.Invoke(child, null)));
             }
             object origin = LocalPosition.Invoke(player, null);
             int left = (int)_x.GetValue(origin);
-            int top = (int)_y.GetValue(origin) + bottom + _config.Gap;
+            RowOffset = bottom + _config.Gap;
+            int top = (int)PointY.GetValue(origin) + RowOffset;
             object position = LocalPosition.Invoke(panel, null);
-            if ((int)_x.GetValue(position) != left || (int)_y.GetValue(position) != top)
+            if ((int)_x.GetValue(position) != left || (int)PointY.GetValue(position) != top)
                 _move.Invoke(panel, new[] { _pointCtor.Invoke(new object[] { left, top }) });
         }
     }
