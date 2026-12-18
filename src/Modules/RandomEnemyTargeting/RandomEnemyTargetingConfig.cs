@@ -1,10 +1,39 @@
+using System;
 using System.Runtime.Serialization;
+using UnderrailModFramework;
 
 namespace RandomEnemyTargeting
 {
     [DataContract]
+    public sealed class ArchetypeOverrides
+    {
+        // A missing value inherits the global setting. Explicit false and zero are valid overrides.
+        [DataMember(Order = 1, EmitDefaultValue = false)] public bool? PreferVisibleTargets { get; set; }
+        [DataMember(Order = 2, EmitDefaultValue = false)] public bool? ReevaluateEachTurn { get; set; }
+        [DataMember(Order = 3, EmitDefaultValue = false)] public int? ReevaluateChancePercent { get; set; }
+        [DataMember(Order = 4, EmitDefaultValue = false)] public float? MaxTargetDistance { get; set; }
+
+        internal void Clamp()
+        {
+            if (ReevaluateChancePercent.HasValue)
+                ReevaluateChancePercent = Math.Max(0, Math.Min(100, ReevaluateChancePercent.Value));
+            if (MaxTargetDistance < 0f) MaxTargetDistance = 0f;
+        }
+    }
+
+    internal struct TargetingRules
+    {
+        public bool PreferVisibleTargets;
+        public bool ReevaluateEachTurn;
+        public int ReevaluateChancePercent;
+        public float MaxTargetDistance;
+    }
+
+    [DataContract]
     public sealed class RandomEnemyTargetingConfig
     {
+        private static readonly ArchetypeOverrides NoOverrides = new ArchetypeOverrides();
+
         /// <summary>
         /// When true (default), only enemies hostile to the player choose targets randomly.
         /// Friendly NPCs and companions keep Underrail's vanilla closest-target AI.
@@ -25,8 +54,7 @@ namespace RandomEnemyTargeting
         /// <summary>
         /// When true (default), enemies can re-roll a random target at the start of each of their turns
         /// according to ReevaluateChancePercent, preventing permanent tunnel-vision on one target.
-        /// When false, enemies randomize their initial target on their first turn in combat (overriding
-        /// real-time first-sight locking) and stick to it until that target dies or becomes unreachable.
+        /// When false, only the first turn gets an extra check. Native re-selections can still occur.
         /// </summary>
         [DataMember(Order = 3)]
         public bool ReevaluateEachTurn { get; set; }
@@ -55,10 +83,14 @@ namespace RandomEnemyTargeting
         public bool RespectScriptedTargets { get; set; }
 
         /// <summary>
-        /// When true, logs each randomized enemy target choice and candidate pool to modloader.log.
+        /// Log the attacker's archetype, target and candidate pool to both combat and loader logs.
         /// </summary>
         [DataMember(Order = 7)]
         public bool DebugLogTargetChoices { get; set; }
+
+        [DataMember(Order = 8)] public ArchetypeOverrides Melee { get; set; }
+        [DataMember(Order = 9)] public ArchetypeOverrides Ranged { get; set; }
+        [DataMember(Order = 10)] public ArchetypeOverrides Psi { get; set; }
 
         public RandomEnemyTargetingConfig()
         {
@@ -80,6 +112,9 @@ namespace RandomEnemyTargeting
             MaxTargetDistance = 0.0f;
             RespectScriptedTargets = true;
             DebugLogTargetChoices = false;
+            Melee = new ArchetypeOverrides();
+            Ranged = new ArchetypeOverrides();
+            Psi = new ArchetypeOverrides();
         }
 
         public void Clamp()
@@ -87,6 +122,31 @@ namespace RandomEnemyTargeting
             if (ReevaluateChancePercent < 0) ReevaluateChancePercent = 0;
             if (ReevaluateChancePercent > 100) ReevaluateChancePercent = 100;
             if (MaxTargetDistance < 0f) MaxTargetDistance = 0f;
+            if (Melee == null) Melee = new ArchetypeOverrides();
+            if (Ranged == null) Ranged = new ArchetypeOverrides();
+            if (Psi == null) Psi = new ArchetypeOverrides();
+            Melee.Clamp();
+            Ranged.Clamp();
+            Psi.Clamp();
+        }
+
+        internal TargetingRules GetRules(AiCombatArchetype archetype)
+        {
+            ArchetypeOverrides profile;
+            switch (archetype)
+            {
+                case AiCombatArchetype.Melee: profile = Melee; break;
+                case AiCombatArchetype.Ranged: profile = Ranged; break;
+                case AiCombatArchetype.Psi: profile = Psi; break;
+                default: profile = NoOverrides; break;
+            }
+            return new TargetingRules
+            {
+                PreferVisibleTargets = profile.PreferVisibleTargets ?? PreferVisibleTargets,
+                ReevaluateEachTurn = profile.ReevaluateEachTurn ?? ReevaluateEachTurn,
+                ReevaluateChancePercent = profile.ReevaluateChancePercent ?? ReevaluateChancePercent,
+                MaxTargetDistance = profile.MaxTargetDistance ?? MaxTargetDistance
+            };
         }
 
         public static RandomEnemyTargetingConfig CreateDefault()

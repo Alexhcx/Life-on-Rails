@@ -276,7 +276,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/KillXpThreshold/con
 
 Replaces Underrail's deterministic closest/first-in-sight combat target selection with randomized target selection so enemies split pressure unpredictably across you, your companions, and allied NPCs instead of tunnel-visioning whoever is closest or walked into view first.
 
-- **Turn-1 Override & Per-Turn Re-Evaluation**: Overrides any target pre-locked during real-time sighting before combat begins, and optionally re-rolls a random target once at the start of each subsequent enemy turn (committing to that target for the entire turn so enemies never waste AP ping-ponging mid-turn).
+- **Turn-1 Override & Per-Turn Re-Evaluation**: Requests a fresh target check on each attacker's first turn and optionally once per subsequent turn. A new roll can pick the same target. The game can also request a new selection during the turn.
 - **Safe Vanilla Rules Preserved**: Never cheats against Stealth (only fully detected targets are eligible), respects faction hostility, stationary turret line-of-sight requirements, Stasis/doppelganger/force-field handling, and scripted `FixedEnemy` / `PreferredEnemy` boss & quest overrides.
 
 Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargeting/config.json`):
@@ -289,17 +289,34 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
   "ReevaluateChancePercent": 75,
   "MaxTargetDistance": 0,
   "RespectScriptedTargets": true,
-  "DebugLogTargetChoices": false
+  "DebugLogTargetChoices": false,
+  "Melee": {},
+  "Ranged": {},
+  "Psi": {}
 }
 ```
 
 - **`OnlyHostileToPlayer`** *(default `true`)*: Only enemies hostile to the player choose targets randomly (allies and companions keep vanilla closest-target AI). Set `false` to apply random targeting to all AI combatants.
 - **`PreferVisibleTargets`** *(default `true`)*: Picks randomly among currently visible targets (in line of sight) first, falling back to out-of-sight detected targets only if no target is visible.
-- **`ReevaluateEachTurn`** *(default `true`)*: Allows enemies to re-roll their target at the start of each turn (according to `ReevaluateChancePercent`). When `false`, enemies still randomize their initial target on Turn 1 of combat, then stick to that target until it dies or becomes unreachable.
+- **`ReevaluateEachTurn`** *(default `true`)*: Allows enemies to re-roll their target at the start of each turn (according to `ReevaluateChancePercent`). Setting this to `false` disables extra turn-start checks after the first turn.
 - **`ReevaluateChancePercent`** *(default `75`)*: Percentage chance (`0` to `100`) on Turns 2+ that an enemy re-rolls its target at turn start when `ReevaluateEachTurn` is `true`.
 - **`MaxTargetDistance`** *(default `0`)*: Optional maximum tile distance for random target selection (`0` = unlimited). If `> 0`, enemies pick randomly among eligible targets within this distance first.
 - **`RespectScriptedTargets`** *(default `true`)*: Honors Underrail's scripted `FixedEnemy` and `PreferredEnemy` AI overrides so quest duels, boss mechanics, and taunts work normally.
-- **`DebugLogTargetChoices`** *(default `false`)*: Logs each enemy's randomized target choice and candidate pool to both Underrail's in-game combat log and `modloader.log`.
+- **`DebugLogTargetChoices`** *(default `false`)*: Logs each attacker's archetype, randomized target and candidate pool to both Underrail's in-game combat log and `modloader.log`.
+
+#### Enemy archetypes
+
+The module checks the attacker's current abilities and active weapon when applying turn-start and target selection rules. Weapon changes take effect on the next check.
+
+| Profile | How the attacker qualifies |
+| --- | --- |
+| `Psi` | Has at least one ability in the game's Psi list. This takes precedence for mixed weapon/psi users, even when a psi ability is on cooldown. |
+| `Melee` | Uses a close-combat weapon, unarmed strike or natural melee attack (e.g. a rathound's bite). |
+| `Ranged` | Uses a ranged weapon or natural ranged attack (e.g. a crossbow, turret gun or burrower's spine shooter). |
+
+Each profile can override `PreferVisibleTargets`, `MaxTargetDistance`, `ReevaluateEachTurn` and `ReevaluateChancePercent`. Omitted values inherit the global settings. Empty profiles preserve existing settings, including on upgrades. If the attacker cannot be classified, the module uses the global settings and logs the archetype as `Unknown` when debugging is enabled.
+
+For example, replacing `"Melee": {}` with `"Melee": { "MaxTargetDistance": 2, "ReevaluateChancePercent": 25 }` gives melee attackers a preference for targets within two tiles and a 25% re-evaluation chance. Other profiles stay unchanged. `OnlyHostileToPlayer`, `RespectScriptedTargets` and `DebugLogTargetChoices` apply globally.
 
 ---
 
