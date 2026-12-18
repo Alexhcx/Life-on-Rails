@@ -73,6 +73,7 @@ namespace UnderrailModFramework
 
         // Harmony hook target methods
         public MethodInfo ZoneEnterMethod { get; private set; }            // d6f::ars()
+        public MethodInfo AreaTransitionMethod { get; private set; }       // a0l::a(c5x, aud, Vector3, HorizontalDirection?, bool)
         public MethodInfo ZoneExitMethod { get; private set; }             // d6f::arr(bool)
         public MethodInfo LoadGameMethod { get; private set; }             // d6f::ari(string, bool)
         public MethodInfo AiCreateBehaviorMethod { get; private set; }     // bm6::h()
@@ -510,6 +511,10 @@ namespace UnderrailModFramework
                 _entitySetNameMethod = caeType.GetMethod("q", Any, null, new[] { typeof(string) }, null);
                 _entityGetPosMethod = _b0bType.GetMethod("acr", Any, null, Type.EmptyTypes, null);
                 _vector3Type = _entityGetPosMethod.ReturnType;
+                Type direction = ReqType("Ouroboros.Playfield.Space.HorizontalDirection");
+                AreaTransitionMethod = a0lType.GetMethod("a", Any, null, new[] {
+                    _c5xType, _audType, _vector3Type, typeof(Nullable<>).MakeGenericType(direction), typeof(bool)
+                }, null);
                 _vec3X = _vector3Type.GetField("X");
                 _vec3Y = _vector3Type.GetField("Y");
                 _vec3Z = _vector3Type.GetField("Z");
@@ -691,6 +696,7 @@ namespace UnderrailModFramework
                 _dzcGetActionsMethod = _dzcType.GetMethod("e", Any, null, Type.EmptyTypes, null);
 
                 Require("ZoneEnterMethod", ZoneEnterMethod);
+                Require("AreaTransitionMethod", AreaTransitionMethod);
                 Require("ZoneExitMethod", ZoneExitMethod);
                 Require("LoadGameMethod", LoadGameMethod);
                 Require("AiCreateBehaviorMethod", AiCreateBehaviorMethod);
@@ -2061,6 +2067,12 @@ namespace UnderrailModFramework
             {
                 return desiredPos;
             }
+        }
+
+        // Move a live character, cancelling queued movement and resolving the nearest free tile.
+        public void MoveCharacterToArea(object entity, object area, object desiredPos)
+        {
+            AreaTransitionMethod.Invoke(null, new object[] { entity, area, desiredPos, null, true });
         }
 
         public void PlaceEntityInArea(object area, object entity, object desiredPos)
