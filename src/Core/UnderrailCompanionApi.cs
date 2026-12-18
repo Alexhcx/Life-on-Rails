@@ -2984,17 +2984,41 @@ namespace UnderrailModFramework
 
         private readonly Dictionary<string, Action<string>> _companionControllers =
             new Dictionary<string, Action<string>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Func<object>> _followerProviders =
+            new Dictionary<string, Func<object>>(StringComparer.OrdinalIgnoreCase);
 
         public void RegisterCompanionController(string moduleId, Action<string> onDismissForSwitch)
         {
+            RegisterCompanionController(moduleId, onDismissForSwitch, null);
+        }
+
+        public void RegisterCompanionController(string moduleId, Action<string> onDismissForSwitch, Func<object> getFollower)
+        {
             if (string.IsNullOrEmpty(moduleId) || onDismissForSwitch == null) return;
             _companionControllers[moduleId] = onDismissForSwitch;
+            _followerProviders[moduleId] = getFollower;
         }
 
         public void UnregisterCompanionController(string moduleId)
         {
             if (string.IsNullOrEmpty(moduleId)) return;
             _companionControllers.Remove(moduleId);
+            _followerProviders.Remove(moduleId);
+        }
+
+        // Ask the owning module for its live instance without scanning every entity on each HUD update.
+        public object GetActiveCompanionEntity()
+        {
+            if (_followerProviders.Count == 0) return null;
+            Func<object> getFollower;
+            if (!_followerProviders.TryGetValue(GetActiveCompanionId(), out getFollower) || getFollower == null)
+                return null;
+
+            object entity = getFollower();
+            object area = GetEntityArea(entity);
+            if (area == null || IsPlayerInVehicle()) return null;
+            object player = GetPlayerEntity();
+            return !ReferenceEquals(player, entity) && ReferenceEquals(area, GetEntityArea(player)) ? entity : null;
         }
 
         public string GetActiveCompanionId()
