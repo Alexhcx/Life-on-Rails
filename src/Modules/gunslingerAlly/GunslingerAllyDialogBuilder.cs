@@ -14,6 +14,7 @@ namespace GunslingerAlly
         public const string TagOpenGear = "mod_hc_open_gear";
         public const string TagFollow = "mod_hc_follow";
         public const string TagWait = "mod_hc_wait";
+        public const string TagSwitchPlaces = "mod_hc_switch_places";
         public const string TagPassive = "mod_hc_passive";
         public const string TagAggressive = "mod_hc_aggressive";
         public const string TagDismissHome = "mod_hc_dismiss_home";
@@ -114,6 +115,11 @@ namespace GunslingerAlly
             if (canOpenGearUi)
             {
                 api.AddResponseChoice(recruitedRoot, "Let's check your equipment and inventory.", TagOpenGear, null);
+            }
+
+            if (api.HasSwitchPlaces)
+            {
+                api.AddResponseChoice(recruitedRoot, "Switch places with me.", TagSwitchPlaces, null);
             }
 
             if (following)

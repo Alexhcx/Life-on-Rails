@@ -11,7 +11,7 @@ namespace DogCompanion
         private const string CompanionId = "DogCompanion";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.9.0"; } }
+        public string Version { get { return "1.10.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -1686,6 +1686,9 @@ namespace DogCompanion
                     case DogCompanionDialogBuilder.TagWait:
                         HandleSetFollowing(api, comp, false);
                         break;
+                    case DogCompanionDialogBuilder.TagSwitchPlaces:
+                        HandleSwitchPlaces(api, comp);
+                        break;
                     case DogCompanionDialogBuilder.TagPassive:
                         HandleSetPassive(api, comp, true);
                         break;
@@ -1930,6 +1933,19 @@ namespace DogCompanion
             {
                 api.PostCombatLog(_config.DogName + " has joined you as a companion!", 120, 235, 130);
             }
+        }
+
+        private static void HandleSwitchPlaces(UnderrailGameApi api, UnderrailCompanionApi comp)
+        {
+            if (!comp.GetGlobalBool(KeyRecruited) || comp.GetGlobalBool(KeyDowned)) return;
+            object dog = FindDogInCurrentZone(comp);
+            if (!comp.TrySwitchPlacesWithPlayer(api, dog))
+            {
+                if (_config.ShowCombatLogMessages)
+                    api.PostCombatLog("You can't switch places with " + _config.DogName + " right now.", 240, 210, 120);
+                return;
+            }
+            if (!comp.GetGlobalBool(KeyFollowing)) SaveWaitPosition(comp, dog);
         }
 
         private static void HandleSetFollowing(UnderrailGameApi api, UnderrailCompanionApi comp, bool follow)
