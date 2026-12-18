@@ -300,7 +300,10 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
     "VulnerableWeight": 1,
     "MinEnemyDistance": 4
   },
-  "Psi": {}
+  "Psi": {
+    "MissingHealthWeight": 2,
+    "VulnerableWeight": 1
+  }
 }
 ```
 
@@ -349,6 +352,17 @@ On upgrade, an existing melee radius or positive global distance is preserved. O
 Visible targets beyond weapon range get zero weight when a shot is available. If no shot is available, the health and vulnerability weights still let the attacker choose whom to approach. Unseen targets receive no health or status bonus. Unavailable previews use the mean known chance. A sole target remains eligible. The global `MaxTargetDistance` no longer applies to ranged attackers; an explicit `Ranged.MaxTargetDistance` is preserved as an optional filter.
 
 `DebugLogTargetChoices` shows `hit` and `w` for weighted ranged choices and records queued retreats in `modloader.log`.
+
+#### Psi health and status preferences
+
+Psi attackers favor visible targets with a lower percentage of HP remaining. Each eligible target starts with weight `1`. For visible targets, add `Psi.MissingHealthWeight` (default `2`) times the fraction of HP missing, plus `Psi.VulnerableWeight` (default `1`) once if any of these conditions apply:
+
+- **Stunned**, **Incapacitated**, **Trapped** or **Off-balance**, shared with melee and ranged attackers.
+- **Frozen**, **Short Circuited**, **Chilled** or **Fear**, specific to Psi targeting.
+
+For example, a target at half HP with both Chilled and Fear has weight `3`. Against a single healthy target at full HP, its selection chance is 75%. Set both Psi weights to `0` for uniform selection.
+
+Psi uses the existing visibility and priority filters and inherits `MaxTargetDistance` (unlimited by default). It applies no accuracy multiplier or extra retreat. The game still decides which ability to use. Existing Psi overrides are preserved when the new weights are added on startup.
 
 ---
 

@@ -50,6 +50,9 @@ namespace RandomEnemyTargeting
     public sealed class MeleeOverrides : WeightedOverrides { }
 
     [DataContract]
+    public sealed class PsiOverrides : WeightedOverrides { }
+
+    [DataContract]
     public sealed class RangedOverrides : WeightedOverrides
     {
         [DataMember(Order = 7)] public int MinEnemyDistance { get; set; }
@@ -136,7 +139,7 @@ namespace RandomEnemyTargeting
 
         [DataMember(Order = 8)] public MeleeOverrides Melee { get; set; }
         [DataMember(Order = 9)] public RangedOverrides Ranged { get; set; }
-        [DataMember(Order = 10)] public ArchetypeOverrides Psi { get; set; }
+        [DataMember(Order = 10)] public PsiOverrides Psi { get; set; }
 
         public RandomEnemyTargetingConfig()
         {
@@ -160,7 +163,7 @@ namespace RandomEnemyTargeting
             DebugLogTargetChoices = false;
             Melee = new MeleeOverrides();
             Ranged = new RangedOverrides();
-            Psi = new ArchetypeOverrides();
+            Psi = new PsiOverrides();
         }
 
         public void Clamp()
@@ -170,7 +173,7 @@ namespace RandomEnemyTargeting
             if (MaxTargetDistance < 0f) MaxTargetDistance = 0f;
             if (Melee == null) Melee = new MeleeOverrides();
             if (Ranged == null) Ranged = new RangedOverrides();
-            if (Psi == null) Psi = new ArchetypeOverrides();
+            if (Psi == null) Psi = new PsiOverrides();
             Melee.Clamp();
             Ranged.Clamp();
             Psi.Clamp();

@@ -11,7 +11,7 @@ namespace RandomEnemyTargeting
     {
         public string Id { get { return "RandomEnemyTargeting"; } }
         public string Name { get { return "Random Enemy Targeting"; } }
-        public string Version { get { return "1.3.0"; } }
+        public string Version { get { return "1.4.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -337,9 +337,10 @@ namespace RandomEnemyTargeting
                 double[] weights = null;
                 double?[] chances = null;
                 AiTargetCandidate chosen;
-                if (rules.Weights != null && pool.Count > 1 &&
-                    (archetype == AiCombatArchetype.Ranged || rules.MaxTargetDistance == 0f ||
-                     pool[0].Distance <= rules.MaxTargetDistance))
+                // Only melee breaks ties uniformly when everyone is outside the radius.
+                bool meleeTie = archetype == AiCombatArchetype.Melee && rules.MaxTargetDistance > 0f &&
+                    pool[0].Distance > rules.MaxTargetDistance;
+                if (rules.Weights != null && pool.Count > 1 && !meleeTie)
                 {
                     weights = new double[pool.Count];
                     if (archetype == AiCombatArchetype.Ranged) chances = new double?[pool.Count];
