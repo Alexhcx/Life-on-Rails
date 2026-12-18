@@ -40,6 +40,7 @@ namespace UnderrailModFramework
         public MethodInfo EvhItemMouseClickMethod { get; private set; }    // evh::d(object, b25)
         public MethodInfo ClosePlayerInventoryMethod { get; private set; } // dka::alw()
         public MethodInfo SaveGameMethod { get; private set; }             // d6f::arg(string, bool, bool)
+        public MethodInfo RecalcCarryWeightMethod { get; private set; }   // efk::k()
 
         private readonly UnderrailGameApi _gameApi;
         private readonly Assembly _gameAsm;
@@ -234,6 +235,7 @@ namespace UnderrailModFramework
                 _efkGetCombatStatsMethod = efkType.GetMethod("u", Any, null, Type.EmptyTypes, null);
                 _efkGetFeatsMethod = efkType.GetMethod("aj", Any, null, Type.EmptyTypes, null);
                 _efkRecalcAllMethod = efkType.GetMethod("bl", Any, null, Type.EmptyTypes, null);
+                RecalcCarryWeightMethod = efkType.GetMethod("k", Any, null, Type.EmptyTypes, null);
                 _efkCurrentWeightField = efkType.GetField("bc", Any);
                 _efkGetMaxWeightMethod = efkType.GetMethod("ah", Any, null, Type.EmptyTypes, null);
 
@@ -298,6 +300,7 @@ namespace UnderrailModFramework
                 Req("bm6::i", _bm6TacticPropsField);
                 Req("efk::w()", _efkGetEquipMethod);
                 Req("efk::m()", _efkGetInvMethod);
+                Req("efk::k()", RecalcCarryWeightMethod);
                 Req("efk::aj()", _efkGetFeatsMethod);
                 Req("dcw::.ctor()", _dcwCtor);
                 Req("dcw::z2()", _dcwGetItemsMethod);

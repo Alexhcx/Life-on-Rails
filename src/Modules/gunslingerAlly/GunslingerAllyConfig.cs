@@ -147,6 +147,7 @@ namespace GunslingerAlly
         [DataMember(Order = 28)] public string DoctorHealDialogLine { get; set; }
         [DataMember(Order = 29)] public string RetreatHotkey { get; set; }
         [DataMember(Order = 30)] public string RetreatPlayerBark { get; set; }
+        [DataMember(Order = 31)] public int CarryWeightReduction { get; set; }
 
         public GunslingerAllyConfig()
         {
@@ -191,6 +192,7 @@ namespace GunslingerAlly
             DoctorHealDialogLine = "My companion is hurt! Can you treat them?";
             RetreatHotkey = "K";
             RetreatPlayerBark = "Fall back, {0}!";
+            CarryWeightReduction = 100;
         }
 
         public void EnsureDefaults()
@@ -203,6 +205,7 @@ namespace GunslingerAlly
             if (string.IsNullOrEmpty(HomeZone)) HomeZone = CantinaZone;
             if (FollowDistance < 1.0f) FollowDistance = 1.0f;
             if (KiteDistance < 0) KiteDistance = 0;
+            if (CarryWeightReduction < 0) CarryWeightReduction = 0;
             if (BaseLevel < 1) BaseLevel = 1;
             if (SkillPointsPerLevel < 0) SkillPointsPerLevel = 0;
             if (HealthMultiplier <= 0f) HealthMultiplier = 1.0f;

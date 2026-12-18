@@ -397,13 +397,15 @@ Configuration file (auto-generated at `UnderrailMods/Modules/gunslingerAlly/conf
   "ShowCombatLogMessages": true,
   "DoctorHealDialogLine": "My companion is hurt! Can you treat them?",
   "RetreatHotkey": "K",
-  "RetreatPlayerBark": "Fall back, {0}!"
+  "RetreatPlayerBark": "Fall back, {0}!",
+  "CarryWeightReduction": 100
 }
 ```
 
 - **`CompanionName` / `UnrecruitedName` / `Archetype` / `Gender`**: Companion identity, build label, and modular sprite gender (`"Male"` or `"Female"`).
 - **`HomeZone`** *(default `"StationAlpha-Level3"`)*: Zone where the companion spawns before recruitment and returns when dismissed or swapped out. In `GunslingerAllyModule.cs`, `FindHomeSpot` targets one tile along the positive X axis from Vencel's waypoint (`global:sgs_vencel`). `SpawnCompanionAtHome` places Vance on the nearest free tile. Other zones use the `start` waypoint or a free tile near the player.
 - **`FollowDistance`** *(default `2.5`)*: Preferred distance in tiles between the companion and the player while following.
+- **`CarryWeightReduction`** *(default `100`)*: Subtracts this amount from Vance's native carry capacity, with a minimum of 1 before item bonuses. At Strength 5, the default reduces 150 to **50**. Equipped items count toward the total. Strength changes, gear bonuses, and the game's normal encumbrance penalties still apply. Set to `0` to restore the original capacity.
 - **`KiteDistance`** *(default `4`)*: Preferred tile distance maintained from melee enemies by the humanoid ranged combat AI (`humanSoldier`).
 - **`ScaleWithPlayerLevel` / `BaseLevel` / `BaseHealth` / `SkillPointsPerLevel` / `EnableAbilityPointProgression` / `AbilityPointOrder` / `HealthMultiplier`**: Same player-style scaling system as `DogCompanion`.
 - **`BaseAbilities` & `BaseSkills`**: Full archetype stat distribution; skills not listed in `BaseSkills` are zeroed so the companion stays strictly within their build.
