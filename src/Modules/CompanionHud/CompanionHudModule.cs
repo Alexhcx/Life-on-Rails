@@ -30,7 +30,7 @@ namespace CompanionHud
     {
         public string Id { get { return "CompanionHud"; } }
         public string Name { get { return "Companion HUD"; } }
-        public string Version { get { return "1.0.0"; } }
+        public string Version { get { return "1.0.1"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description { get { return "Shows the active companion's portrait, bars and effects below the player HUD."; } }
 
@@ -112,30 +112,26 @@ namespace CompanionHud
                 __result = _hud.HitsVisibleControl(__instance, __0);
         }
 
-        // dl5 draws combat and focus icons using the face's local position, assuming the
-        // top-left player panel. Use screen coordinates only for our second row.
-        private static IEnumerable<CodeInstruction> PositionIndicators(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
+        private static int IndicatorY(int localY, object panel)
         {
-            MethodInfo isCompanion = AccessTools.Method(typeof(CompanionHudModule), "IsCompanionPanel");
+            return IsCompanionPanel(panel) ? localY + _hud.RowOffset : localY;
+        }
+
+        // The native combat and focus offsets already include the player panel's top-left
+        // margin. Both rows share X; translate only the face's local Y, never the texture coordinates.
+        private static IEnumerable<CodeInstruction> PositionIndicators(IEnumerable<CodeInstruction> instructions)
+        {
+            MethodInfo indicatorY = AccessTools.Method(typeof(CompanionHudModule), "IndicatorY");
+            bool localPosition = false;
             foreach (CodeInstruction instruction in instructions)
             {
-                if (!instruction.Calls(_hud.LocalPosition))
-                {
-                    yield return instruction;
-                    continue;
-                }
-                Label original = generator.DefineLabel();
-                Label done = generator.DefineLabel();
-                yield return new CodeInstruction(OpCodes.Ldarg_0);
-                yield return new CodeInstruction(OpCodes.Call, isCompanion);
-                yield return new CodeInstruction(OpCodes.Brfalse, original);
-                yield return new CodeInstruction(OpCodes.Callvirt, _hud.ScreenPosition);
-                yield return new CodeInstruction(OpCodes.Br, done);
-                instruction.labels.Add(original);
                 yield return instruction;
-                var end = new CodeInstruction(OpCodes.Nop);
-                end.labels.Add(done);
-                yield return end;
+                if (localPosition && instruction.LoadsField(_hud.PointY))
+                {
+                    yield return new CodeInstruction(OpCodes.Ldarg_0);
+                    yield return new CodeInstruction(OpCodes.Call, indicatorY);
+                }
+                localPosition = instruction.Calls(_hud.LocalPosition);
             }
         }
     }
