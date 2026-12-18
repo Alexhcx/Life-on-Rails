@@ -12,7 +12,7 @@ namespace HumanCompanion
         private const string CompanionId = "HumanCompanion";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Human Companion"; } }
-        public string Version { get { return "1.0.3"; } }
+        public string Version { get { return "1.1.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -406,9 +406,16 @@ namespace HumanCompanion
             if (!api.GetGlobalBool(KeyGearInitialized, false)) return true;
             // A pre-recruitment save may already contain the previous default outfit.
             // Never reset a recruited companion's gear, including deliberately empty slots.
-            if (IsRecruited(api) || api.GetGlobalBool(KeyStarterGearUpdated, false)
-                || _config.StarterWeaponPath != UnderrailHumanCompanionApi.Hawker5mm
+            if (IsRecruited(api) || _config.StarterWeaponPath != UnderrailHumanCompanionApi.Hawker5mm
                 || _config.StarterArmorPath != UnderrailHumanCompanionApi.RathoundLeatherArmor) return false;
+            // v1.17.3 already marked the 30-round kit as updated. Only migrate it to the new default.
+            if (api.GetGlobalBool(KeyStarterGearUpdated, false))
+            {
+                var items = _config.StarterInventoryItems;
+                if (items == null || items.Count != 1 || items[0] == null
+                    || items[0].ItemPath != UnderrailHumanCompanionApi.Standard5mm
+                    || items[0].Count != HumanCompanionConfig.DefaultAmmoCount) return false;
+            }
             foreach (string slot in EquipSlotKeys)
             {
                 if (slot != "armor" && slot != "weapon0" && api.GetGlobalObject(KeyEquipPrefix + slot) != null) return false;

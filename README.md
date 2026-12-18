@@ -298,16 +298,16 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
 
 ### 5. `HumanCompanion`
 
-Look for **SGS Gunslinger** near **Vencel** in the **South Gate Station Level 3 cantina** (`StationAlpha-Level3`, Commons and Cantina). After recruitment, the default companion goes by **Vance**. The configurable Gunslinger build uses Underrail's native modular player sprites (`player` / `player_female`) to display equipped gear.
+Look for **SGS Gunslinger** near **Vencel** in the **South Gate Station Level 3 cantina** (`StationAlpha-Level3`, Commons and Cantina). He introduces himself as **Vance**, an SGS scout assigned to help the new recruit. The configurable Gunslinger build uses Underrail's native modular player sprites (`player` / `player_female`) to display equipped gear.
 
-**Upgrading from v1.17.0 or v1.17.1:** Update both `UnderrailModFramework.dll` and `HumanCompanion.dll`. The installer preserves existing settings. To use the new defaults, copy `HomeZone`, `StarterWeaponPath`, `StarterArmorPath`, and `StarterInventoryItems` from the example below into `UnderrailMods/Modules/HumanCompanion/config.json`. An unrecruited companion with the original default kit will receive the new gear. Recruited companions keep their saved equipment and inventory.
+**Upgrading from v1.17.x:** The installer preserves existing settings. To adopt the new defaults, copy `FollowDistance`, `BaseSkills`, and `StarterInventoryItems` from the example below into `UnderrailMods/Modules/HumanCompanion/config.json`. For v1.17.0 or v1.17.1, also update `HomeZone`, `StarterWeaponPath`, and `StarterArmorPath`. An unrecruited companion with an untouched default kit receives the new gear. Recruited companions keep their saved equipment and inventory.
 
 **Features:**
 - **Native Side-by-Side Paperdoll & Inventory UI**: Talk to your companion and choose `"Let's check your equipment and inventory."` to open Underrail's native character paperdoll + inventory window (`evh`) on the left alongside your own inventory on the right. Drag-and-drop or shift-click weapons, armor, headgear, boots, belts, energy shields, ammo, grenades, and medical hypos directly onto them — visual sprites update immediately in the world!
 - **Archetype Build & Gear Restrictions**:
-  - **Gunslinger Default Build**: 40-point Level-1 abilities (`STR 5, DEX 9, AGI 7, CON 5, PER 8, WIL 3, INT 3`), focused skills (`Guns 15, Dodge 15, Evasion 15, Stealth 10, Throwing 5` scaling `+5` per level), player-style ability point progression (`+1` at Levels `4, 8, 12, 16, 20, 24` in configurable order), and **14 level-gated Gunslinger feats** (`Aimed Shot`, `Gunslinger`, `Nimble`, `Kneecap Shot`, `Point Shot`, `Recklessness`, `Rapid Fire`, `Steadfast Aim`, `Sharpshooter`, `Quick Pockets`, `Sprint`, `Critical Power`, `Execute`, `Uncanny Dodge`).
+  - **Gunslinger Default Build**: 40-point Level-1 abilities (`STR 5, DEX 9, AGI 7, CON 5, PER 8, WIL 3, INT 3`), focused skills (`Guns 10, Dodge 10, Evasion 10, Stealth 5, Throwing 5` scaling `+5` per level), player-style ability point progression (`+1` at Levels `4, 8, 12, 16, 20, 24` in configurable order), and **14 level-gated Gunslinger feats** (`Aimed Shot`, `Gunslinger`, `Nimble`, `Kneecap Shot`, `Point Shot`, `Recklessness`, `Rapid Fire`, `Steadfast Aim`, `Sharpshooter`, `Quick Pockets`, `Sprint`, `Critical Power`, `Execute`, `Uncanny Dodge`).
   - **Weapon & Armor Enforcement**: Weapon slots enforce `AllowedWeaponSubtypes` (all 11 pistol subtypes — 5mm, 7.62mm, 9mm, .44, Laser, Plasma, Chemical Blob, Electro, Sonic — by default), and the armor slot enforces `MaxArmorPenaltyPercent` (default `35%`). Attempting to equip disallowed gear is cleanly blocked with a combat log explanation.
-- **Portrait and starting gear**: Vance uses the built-in male `drifter` portrait before and after recruitment (`cmn_f1` for the female variant). He starts with a **5mm Hawker** (10–16 base damage), **Rathound Leather Armor**, and **30 standard 5mm rounds**: 20 loaded and 10 in reserve. Area activation skips the SGS soldier's random equipment and appearance updates. Recruitment keeps the same items. Older saves with an untouched starter kit are updated before recruitment. Already recruited companions keep their saved equipment.
+- **Portrait and starting gear**: Vance uses the built-in male `drifter` portrait before and after recruitment (`cmn_f1` for the female variant). He starts with a **5mm Hawker** (10–16 base damage), **Rathound Leather Armor**, and **50 standard 5mm rounds**: 20 loaded and 30 in reserve. Area activation skips the SGS soldier's random equipment and appearance updates. Recruitment keeps the same items.
 - **Stealth**: Vance's soldier AI cannot activate stealth on its own. With `MatchPlayerStealth` enabled, he follows your stealth state outside combat while following you. Synchronization pauses while his equipment window is open.
 - **Single-Active-Companion Automatic Swap**: Recruiting or telling Vance to follow sends Rex back to your SGS Level 5 quarters. Switching to Rex sends Vance to `HomeZone`. Both retain their HP and belongings.
 - **Full Companion Quality of Life**: Native character-sheet command dialogue (showing Level, HP, active weapon, abilities, skills, active feats, and gear restrictions), cross-zone & save-game persistence of all equipped slots and inventory, synchronized Stealth Mode, combat retreat hotkey (`K`), Jet Ski / vehicle auto-despawn & respawn, Core City Gauntlet reception waiting (`cc13`), false Game-Over guard, safe gear protection on death (`DropGearOnDeath: false` by default), and universal quest-safe doctor revival.
@@ -322,7 +322,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/HumanCompanion/conf
   "Gender": "Male",
   "BlueprintPath": "locale\\creatures\\generichumans\\sgsoldier1",
   "HomeZone": "StationAlpha-Level3",
-  "FollowDistance": 2.5,
+  "FollowDistance": 2.0,
   "KiteDistance": 4,
   "ScaleWithPlayerLevel": true,
   "BaseLevel": 1,
@@ -348,10 +348,10 @@ Configuration file (auto-generated at `UnderrailMods/Modules/HumanCompanion/conf
     "Intelligence": 3
   },
   "BaseSkills": [
-    { "Skill": "Guns", "BaseValue": 15, "ScalePerLevel": true },
-    { "Skill": "Dodge", "BaseValue": 15, "ScalePerLevel": true },
-    { "Skill": "Evasion", "BaseValue": 15, "ScalePerLevel": true },
-    { "Skill": "Stealth", "BaseValue": 10, "ScalePerLevel": true },
+    { "Skill": "Guns", "BaseValue": 10, "ScalePerLevel": true },
+    { "Skill": "Dodge", "BaseValue": 10, "ScalePerLevel": true },
+    { "Skill": "Evasion", "BaseValue": 10, "ScalePerLevel": true },
+    { "Skill": "Stealth", "BaseValue": 5, "ScalePerLevel": true },
     { "Skill": "Throwing", "BaseValue": 5, "ScalePerLevel": true }
   ],
   "LevelFeats": [
@@ -387,7 +387,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/HumanCompanion/conf
   "StarterWeaponPath": "Crafted\\Hawker5mm",
   "StarterArmorPath": "Crafted\\RathoundLeatherArmor",
   "StarterInventoryItems": [
-    { "ItemPath": "Ammo\\Caliber_5_Std", "Count": 30 }
+    { "ItemPath": "Ammo\\Caliber_5_Std", "Count": 50 }
   ],
   "MatchPlayerStealth": true,
   "HealOnZoneTransition": false,
@@ -401,6 +401,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/HumanCompanion/conf
 
 - **`CompanionName` / `UnrecruitedName` / `Archetype` / `Gender`**: Companion identity, build label, and modular sprite gender (`"Male"` or `"Female"`).
 - **`HomeZone`** *(default `"StationAlpha-Level3"`)*: Zone where the companion spawns before recruitment and returns when dismissed or swapped out. The default uses a free tile near Vencel's waypoint (`global:sgs_vencel`). Other zones use the `start` waypoint or a free tile near the player.
+- **`FollowDistance`** *(default `2.0`)*: Preferred distance in tiles between the companion and the player while following.
 - **`KiteDistance`** *(default `4`)*: Preferred tile distance maintained from melee enemies by the humanoid ranged combat AI (`humanSoldier`).
 - **`ScaleWithPlayerLevel` / `BaseLevel` / `BaseHealth` / `SkillPointsPerLevel` / `EnableAbilityPointProgression` / `AbilityPointOrder` / `HealthMultiplier`**: Same player-style scaling system as `DogCompanion`.
 - **`BaseAbilities` & `BaseSkills`**: Full archetype stat distribution; skills not listed in `BaseSkills` are zeroed so the companion stays strictly within their build.
