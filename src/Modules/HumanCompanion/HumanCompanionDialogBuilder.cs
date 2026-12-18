@@ -67,8 +67,8 @@ namespace HumanCompanion
 
                 string restrictions = DescribeRestrictions(config);
                 string intro = string.Format(
-                    "\"So, you’re the new recruit? My name’s {0}—I’m a scout here at the SGS—and I’ve been assigned to lend you a hand. Well, shall we get going?\"\r\n\r\n" +
-                    "[Archetype: {1} | {2}]{3}",
+                    "So, you are the new recruit? My name is {0}—I am a scout here at the SGS—and I have been assigned to lend you a hand. Well, shall we get going?" +
+                    "\r\n\r\n[Archetype: {1} | {2}]{3}",
                     config.CompanionName,
                     config.Archetype,
                     restrictions,
@@ -78,10 +78,10 @@ namespace HumanCompanion
                 api.SetDialogRoot(dialog, root);
 
                 object recruitReply = api.CreateDialogNode(
-                    "\"You've got yourself a partner. Let's check our gear and move out.\"",
+                    "You've got yourself a partner. Let's check our gear and move out.",
                     npcActor, playerActor);
                 api.AddResponseChoice(recruitReply, "Welcome aboard, " + config.CompanionName + ".", null, null);
-                api.AddResponseChoice(root, "Come with me. I could use a " + config.Archetype + ".", TagRecruit, recruitReply);
+                api.AddResponseChoice(root, "Let's go.", TagRecruit, recruitReply);
 
                 api.AddResponseChoice(root, "Maybe later.", null, null);
                 return dialog;
