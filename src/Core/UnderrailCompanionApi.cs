@@ -1086,6 +1086,11 @@ namespace UnderrailModFramework
         /// </summary>
         public bool TrySetCharacterStealth(object entity, object amc, object efk, bool enterStealth)
         {
+            return TrySetCharacterStealth(entity, amc, efk, enterStealth, true);
+        }
+
+        public bool TrySetCharacterStealth(object entity, object amc, object efk, bool enterStealth, bool clearCooldown)
+        {
             if (!HasStealthApi || entity == null || amc == null || efk == null) return false;
 
             bool current = IsCharacterInStealth(efk);
@@ -1093,8 +1098,8 @@ namespace UnderrailModFramework
 
             if (!EnsureStealthAbility(efk)) return false;
 
-            // Clear stealth cooldown when entering stealth so the companion keeps up with player toggles (matches ah9::y).
-            if (enterStealth && _efkGetCooldownsMethod != null && _c40RemoveCooldownMethod != null && _e5bCooldownKeyField != null)
+            // Match ah9::y on a new player toggle. Retries can respect the native cooldown after detection.
+            if (enterStealth && clearCooldown && _efkGetCooldownsMethod != null && _c40RemoveCooldownMethod != null && _e5bCooldownKeyField != null)
             {
                 object cooldowns = _efkGetCooldownsMethod.Invoke(efk, null);
                 string cdKey = _e5bCooldownKeyField.GetValue(null) as string;
