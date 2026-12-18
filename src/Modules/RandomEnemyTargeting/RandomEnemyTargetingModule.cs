@@ -11,7 +11,7 @@ namespace RandomEnemyTargeting
     {
         public string Id { get { return "RandomEnemyTargeting"; } }
         public string Name { get { return "Random Enemy Targeting"; } }
-        public string Version { get { return "1.2.0"; } }
+        public string Version { get { return "1.3.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -26,6 +26,7 @@ namespace RandomEnemyTargeting
         private static readonly HashSet<Guid> _randomizedThisCombat = new HashSet<Guid>();
         // Tracks combatants queued to re-evaluate their target once at the start of their current turn
         private static readonly HashSet<Guid> _pendingTurnRetarget = new HashSet<Guid>();
+        private static readonly HashSet<Guid> _pendingRetreat = new HashSet<Guid>();
 
         public void Initialize(ModContext context)
         {
@@ -54,6 +55,13 @@ namespace RandomEnemyTargeting
             context.Harmony.Patch(
                 ai.SelectTargetExecuteMethod,
                 prefix: new HarmonyMethod(typeof(RandomEnemyTargetingModule), "OnSelectTargetPrefix"));
+
+            if (ai.CheckTargetExecuteMethod != null && _config.Ranged.MinEnemyDistance > 0)
+            {
+                context.Harmony.Patch(
+                    ai.CheckTargetExecuteMethod,
+                    prefix: new HarmonyMethod(typeof(RandomEnemyTargetingModule), "OnCheckTargetPrefix"));
+            }
 
             if (api.StartCombatMethod != null)
             {
@@ -99,8 +107,7 @@ namespace RandomEnemyTargeting
 
         public void Unload()
         {
-            _randomizedThisCombat.Clear();
-            _pendingTurnRetarget.Clear();
+            OnCombatOrZoneResetPostfix();
             _context = null;
             _config = null;
         }
@@ -114,8 +121,7 @@ namespace RandomEnemyTargeting
                 // Only wipe combat-wide tracking when transitioning from out-of-combat into combat.
                 if (!_context.GameApi.IsInCombat())
                 {
-                    _randomizedThisCombat.Clear();
-                    _pendingTurnRetarget.Clear();
+                    OnCombatOrZoneResetPostfix();
                 }
             }
             catch
@@ -127,6 +133,7 @@ namespace RandomEnemyTargeting
         {
             _randomizedThisCombat.Clear();
             _pendingTurnRetarget.Clear();
+            _pendingRetreat.Clear();
         }
 
         /// <summary>
@@ -152,6 +159,13 @@ namespace RandomEnemyTargeting
                 Guid attackerGuid = ai.GetEntityGuid(entity);
                 if (attackerGuid == Guid.Empty) return;
 
+                object character = _context.GameApi.GetCharacterFromAspect(attacker);
+                AiCombatArchetype archetype = ai.GetCombatArchetype(character);
+                _pendingRetreat.Remove(attackerGuid);
+                if (archetype == AiCombatArchetype.Ranged && _config.Ranged.MinEnemyDistance > 0 &&
+                    ai.CheckTargetExecuteMethod != null)
+                    _pendingRetreat.Add(attackerGuid);
+
                 // An unused request from a skipped turn must not override this turn's profile.
                 _pendingTurnRetarget.Remove(attackerGuid);
                 if (_randomizedThisCombat.Add(attackerGuid))
@@ -162,8 +176,7 @@ namespace RandomEnemyTargeting
                     return;
                 }
 
-                object character = _context.GameApi.GetCharacterFromAspect(attacker);
-                TargetingRules rules = _config.GetRules(ai.GetCombatArchetype(character));
+                TargetingRules rules = _config.GetRules(archetype);
                 int chance = rules.ReevaluateChancePercent;
                 if (rules.ReevaluateEachTurn && chance > 0 && (chance >= 100 || _rng.Next(100) < chance))
                 {
@@ -173,6 +186,46 @@ namespace RandomEnemyTargeting
             catch (Exception ex)
             {
                 if (_context != null) _context.Logger.Error("Error in OnCombatTurnStartPrefix: " + ex.Message);
+            }
+        }
+
+        // Some tactics check an existing target, others go directly to selection. Resume
+        // the same node after movement so the shot preview uses the new position.
+        private static bool OnCheckTargetPrefix(object __instance, ref object __result)
+        {
+            if (_pendingRetreat.Count == 0 || _context == null) return true;
+            try
+            {
+                UnderrailAiApi ai = _context.GameApi.Ai;
+                if (!_pendingRetreat.Contains(ai.GetAttackerGuidFromNode(__instance))) return true;
+                return !TryRetreat(__instance, ai.EvaluateTargetsForNode(__instance), ref __result);
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Warn("Could not check ranged movement: " + ex.GetBaseException().Message);
+                return true;
+            }
+        }
+
+        private static bool TryRetreat(object node, AiTargetEvaluation eval, ref object result)
+        {
+            if (eval == null || !_pendingRetreat.Remove(eval.AttackerGuid) || eval.VisibleEnemyCount <= 0 ||
+                (_config.RespectScriptedTargets && (eval.HasFixedEnemy || eval.HasPreferredEnemy))) return false;
+            try
+            {
+                UnderrailAiApi ai = _context.GameApi.Ai;
+                if ((_config.OnlyHostileToPlayer && !ai.IsCharacterAspectHostileToPlayer(eval.AttackerAmc)) ||
+                    ai.GetCombatArchetype(eval.AttackerEfk) != AiCombatArchetype.Ranged ||
+                    !ai.TryRetreatFromVisibleEnemies(eval, _config.Ranged.MinEnemyDistance)) return false;
+                result = node;
+                if (_config.DebugLogTargetChoices)
+                    _context.Logger.Info(eval.AttackerName + " [Ranged] queued a retreat before targeting.");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _context.Logger.Warn("Could not retreat: " + ex.GetBaseException().Message);
+                return false;
             }
         }
 
@@ -251,6 +304,7 @@ namespace RandomEnemyTargeting
 
                 AiTargetEvaluation eval = ai.EvaluateTargetsForNode(__instance);
                 if (eval == null) return true;
+                if (TryRetreat(__instance, eval, ref __result)) return false;
 
                 if (eval.AttackerGuid != Guid.Empty)
                 {
@@ -281,14 +335,21 @@ namespace RandomEnemyTargeting
                 }
 
                 double[] weights = null;
+                double?[] chances = null;
                 AiTargetCandidate chosen;
-                if (rules.Melee != null && pool.Count > 1 &&
-                    (rules.MaxTargetDistance == 0f || pool[0].Distance <= rules.MaxTargetDistance))
+                if (rules.Weights != null && pool.Count > 1 &&
+                    (archetype == AiCombatArchetype.Ranged || rules.MaxTargetDistance == 0f ||
+                     pool[0].Distance <= rules.MaxTargetDistance))
                 {
                     weights = new double[pool.Count];
+                    if (archetype == AiCombatArchetype.Ranged) chances = new double?[pool.Count];
                     for (int i = 0; i < pool.Count; i++)
-                        weights[i] = MeleeTargeting.GetWeight(_context.GameApi, pool[i], rules.Melee);
-                    chosen = pool[MeleeTargeting.Roll(weights, _rng.NextDouble())];
+                    {
+                        weights[i] = WeightedTargeting.GetWeight(_context.GameApi, pool[i], rules.Weights);
+                        if (chances != null) chances[i] = ai.GetRangedHitChance(eval, pool[i]);
+                    }
+                    if (chances != null) WeightedTargeting.ApplyHitChances(weights, chances);
+                    chosen = pool[WeightedTargeting.Roll(weights, _rng.NextDouble())];
                 }
                 else
                 {
@@ -309,6 +370,8 @@ namespace RandomEnemyTargeting
                             pool[i].TargetName,
                             pool[i].Distance,
                             pool[i].IsVisible ? ", LoS" : "");
+                        if (chances != null && chances[i].HasValue)
+                            sb.AppendFormat(CultureInfo.InvariantCulture, ", hit={0:0%}", chances[i].Value);
                         if (weights != null) sb.AppendFormat(CultureInfo.InvariantCulture, ", w={0:0.##}", weights[i]);
                         sb.Append(')');
                     }
@@ -397,7 +460,7 @@ namespace RandomEnemyTargeting
                 {
                     pool = inRangePool;
                 }
-                else if (rules.Melee != null)
+                else if (rules.Weights is MeleeOverrides)
                 {
                     // Keep equidistant nearest targets so clearing and selection agree.
                     double nearest = double.MaxValue;

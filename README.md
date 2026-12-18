@@ -295,7 +295,11 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
     "MissingHealthWeight": 2,
     "VulnerableWeight": 1
   },
-  "Ranged": {},
+  "Ranged": {
+    "MissingHealthWeight": 2,
+    "VulnerableWeight": 1,
+    "MinEnemyDistance": 4
+  },
   "Psi": {}
 }
 ```
@@ -304,7 +308,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
 - **`PreferVisibleTargets`** *(default `true`)*: Picks randomly among currently visible targets (in line of sight) first, falling back to out-of-sight detected targets only if no target is visible.
 - **`ReevaluateEachTurn`** *(default `true`)*: Allows enemies to re-roll their target at the start of each turn (according to `ReevaluateChancePercent`). Setting this to `false` disables extra turn-start checks after the first turn.
 - **`ReevaluateChancePercent`** *(default `75`)*: Percentage chance (`0` to `100`) on Turns 2+ that an enemy re-rolls its target at turn start when `ReevaluateEachTurn` is `true`.
-- **`MaxTargetDistance`** *(default `0`)*: Optional maximum tile distance for random target selection (`0` = unlimited). If `> 0`, enemies pick randomly among eligible targets within this distance first.
+- **`MaxTargetDistance`** *(default `0`)*: Optional radius for target selection (`0` = unlimited). A positive value favors targets inside the radius. Melee has its own default. Ranged attackers only apply this filter when explicitly set in `Ranged`.
 - **`RespectScriptedTargets`** *(default `true`)*: Honors Underrail's scripted `FixedEnemy` and `PreferredEnemy` AI overrides so quest duels, boss mechanics, and taunts work normally.
 - **`DebugLogTargetChoices`** *(default `false`)*: Logs each attacker's archetype, randomized target and candidate pool to both Underrail's in-game combat log and `modloader.log`.
 
@@ -318,7 +322,7 @@ The module checks the attacker's current abilities and active weapon when applyi
 | `Melee` | Uses a close-combat weapon, unarmed strike or natural melee attack (e.g. a rathound's bite). |
 | `Ranged` | Uses a ranged weapon or natural ranged attack (e.g. a crossbow, turret gun or burrower's spine shooter). |
 
-Each profile can override `PreferVisibleTargets`, `MaxTargetDistance`, `ReevaluateEachTurn` and `ReevaluateChancePercent`. Omitted settings inherit the global values, with the melee radius exception below. `OnlyHostileToPlayer`, `RespectScriptedTargets` and `DebugLogTargetChoices` apply globally. Unclassified attackers use the global settings and appear as `Unknown` in debug logs.
+Each profile can override `PreferVisibleTargets`, `MaxTargetDistance`, `ReevaluateEachTurn` and `ReevaluateChancePercent`. Omitted settings inherit the global values, with the distance exceptions below. `OnlyHostileToPlayer`, `RespectScriptedTargets` and `DebugLogTargetChoices` apply globally. Unclassified attackers use the global settings and appear as `Unknown` in debug logs.
 
 #### Melee distance and vulnerability
 
@@ -331,7 +335,20 @@ When multiple targets are in range, each starts with weight `1`. Visible targets
 
 For example, at full HP a healthy target has weight `1`. A stunned target at half HP has weight `3`. With only these two targets in range, their chances are 25% and 75%. Debug logs show each weight as `w` during weighted rolls.
 
-On upgrade, an existing melee radius or positive global distance is preserved. Otherwise the module sets `Melee.MaxTargetDistance` to `5`. An explicit `0` in the melee profile removes the radius limit. Set both weights to `0` for uniform selection within the radius. Ranged and psi attackers keep their existing rules.
+On upgrade, an existing melee radius or positive global distance is preserved. Otherwise the module sets `Melee.MaxTargetDistance` to `5`. An explicit `0` in the melee profile removes the radius limit. Set both weights to `0` for uniform selection within the radius.
+
+#### Ranged positioning and hit chance
+
+**Positioning:** At the first target check each turn, a mobile ranged attacker tries to keep `MinEnemyDistance` (default `4` tiles) from the closest visible enemy, even with a single target or when the turn has no extra target roll. The desired separation is capped at the active weapon's range. Set `MinEnemyDistance` to `0` to disable this extra movement.
+
+- The attacker checks reachable tiles within three steps, using available movement points and the game's movement rules. It favors the least costly move that reaches the minimum. If it cannot reach that distance, it tries to increase its distance from the nearest visible threat, accounting for all visible enemies at each destination. If no tile improves its position, normal combat continues.
+- **Pistols** (firearm, energy and chemical) skip the extra retreat while equipped as the active weapon. They still use the ranged target weights. The game can still move them through its own tactics. Stationary turrets, immobilized attackers and characters in vehicles also skip the extra retreat.
+
+**Selection:** After the usual priority and visibility checks, the module multiplies the same health and vulnerability weight used for melee by the game's estimated hit chance for an ordinary shot. `Ranged.MissingHealthWeight` and `Ranged.VulnerableWeight` can be adjusted separately. Special attacks can have different odds. For example, a healthy target at 90% accuracy has weight `0.9`, while a full-health stunned target at 60% has weight `1.2`. Their selection probabilities are about 43% and 57%.
+
+Visible targets beyond weapon range get zero weight when a shot is available. If no shot is available, the health and vulnerability weights still let the attacker choose whom to approach. Unseen targets receive no health or status bonus. Unavailable previews use the mean known chance. A sole target remains eligible. The global `MaxTargetDistance` no longer applies to ranged attackers; an explicit `Ranged.MaxTargetDistance` is preserved as an optional filter.
+
+`DebugLogTargetChoices` shows `hit` and `w` for weighted ranged choices and records queued retreats in `modloader.log`.
 
 ---
 

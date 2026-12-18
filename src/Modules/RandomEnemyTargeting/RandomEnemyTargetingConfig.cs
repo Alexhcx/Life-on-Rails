@@ -22,12 +22,12 @@ namespace RandomEnemyTargeting
     }
 
     [DataContract]
-    public sealed class MeleeOverrides : ArchetypeOverrides
+    public abstract class WeightedOverrides : ArchetypeOverrides
     {
         [DataMember(Order = 5)] public float MissingHealthWeight { get; set; }
         [DataMember(Order = 6)] public float VulnerableWeight { get; set; }
 
-        public MeleeOverrides() { SetDefaults(); }
+        protected WeightedOverrides() { SetDefaults(); }
 
         [OnDeserializing]
         private void OnDeserializing(StreamingContext context) { SetDefaults(); }
@@ -46,13 +46,33 @@ namespace RandomEnemyTargeting
         }
     }
 
+    [DataContract]
+    public sealed class MeleeOverrides : WeightedOverrides { }
+
+    [DataContract]
+    public sealed class RangedOverrides : WeightedOverrides
+    {
+        [DataMember(Order = 7)] public int MinEnemyDistance { get; set; }
+
+        public RangedOverrides() { MinEnemyDistance = 4; }
+
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context) { MinEnemyDistance = 4; }
+
+        internal override void Clamp()
+        {
+            base.Clamp();
+            MinEnemyDistance = Math.Max(0, MinEnemyDistance);
+        }
+    }
+
     internal struct TargetingRules
     {
         public bool PreferVisibleTargets;
         public bool ReevaluateEachTurn;
         public int ReevaluateChancePercent;
         public float MaxTargetDistance;
-        public MeleeOverrides Melee;
+        public WeightedOverrides Weights;
     }
 
     [DataContract]
@@ -115,7 +135,7 @@ namespace RandomEnemyTargeting
         public bool DebugLogTargetChoices { get; set; }
 
         [DataMember(Order = 8)] public MeleeOverrides Melee { get; set; }
-        [DataMember(Order = 9)] public ArchetypeOverrides Ranged { get; set; }
+        [DataMember(Order = 9)] public RangedOverrides Ranged { get; set; }
         [DataMember(Order = 10)] public ArchetypeOverrides Psi { get; set; }
 
         public RandomEnemyTargetingConfig()
@@ -139,7 +159,7 @@ namespace RandomEnemyTargeting
             RespectScriptedTargets = true;
             DebugLogTargetChoices = false;
             Melee = new MeleeOverrides();
-            Ranged = new ArchetypeOverrides();
+            Ranged = new RangedOverrides();
             Psi = new ArchetypeOverrides();
         }
 
@@ -149,7 +169,7 @@ namespace RandomEnemyTargeting
             if (ReevaluateChancePercent > 100) ReevaluateChancePercent = 100;
             if (MaxTargetDistance < 0f) MaxTargetDistance = 0f;
             if (Melee == null) Melee = new MeleeOverrides();
-            if (Ranged == null) Ranged = new ArchetypeOverrides();
+            if (Ranged == null) Ranged = new RangedOverrides();
             if (Psi == null) Psi = new ArchetypeOverrides();
             Melee.Clamp();
             Ranged.Clamp();
@@ -174,8 +194,8 @@ namespace RandomEnemyTargeting
                 PreferVisibleTargets = profile.PreferVisibleTargets ?? PreferVisibleTargets,
                 ReevaluateEachTurn = profile.ReevaluateEachTurn ?? ReevaluateEachTurn,
                 ReevaluateChancePercent = profile.ReevaluateChancePercent ?? ReevaluateChancePercent,
-                MaxTargetDistance = profile.MaxTargetDistance ?? MaxTargetDistance,
-                Melee = profile as MeleeOverrides
+                MaxTargetDistance = profile.MaxTargetDistance ?? (profile == Ranged ? 0f : MaxTargetDistance),
+                Weights = profile as WeightedOverrides
             };
         }
 
