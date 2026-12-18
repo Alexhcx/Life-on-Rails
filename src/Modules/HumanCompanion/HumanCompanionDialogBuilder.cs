@@ -67,7 +67,7 @@ namespace HumanCompanion
 
                 string restrictions = DescribeRestrictions(config);
                 string intro = string.Format(
-                    "\"Name's {0}. I'm a {1} stationed here at SGS — looking for field work down in the tunnels. Give me decent gear and ammo and I'll watch your back.\"\r\n\r\n" +
+                    "\"So, you’re the new recruit? My name’s {0}—I’m a scout here at the SGS—and I’ve been assigned to lend you a hand. Well, shall we get going?\"\r\n\r\n" +
                     "[Archetype: {1} | {2}]{3}",
                     config.CompanionName,
                     config.Archetype,

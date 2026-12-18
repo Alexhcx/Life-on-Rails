@@ -107,6 +107,7 @@ namespace HumanCompanion
     public sealed class HumanCompanionConfig
     {
         internal const string CantinaZone = "StationAlpha-Level3";
+        internal const int DefaultAmmoCount = 50;
         internal string HomeDescription
         {
             get
@@ -166,7 +167,7 @@ namespace HumanCompanion
             Gender = "Male";
             BlueprintPath = @"locale\creatures\generichumans\sgsoldier1";
             HomeZone = CantinaZone;
-            FollowDistance = 2.5f;
+            FollowDistance = 2.0f;
             KiteDistance = 4;
             ScaleWithPlayerLevel = true;
             BaseLevel = 1;
@@ -238,10 +239,10 @@ namespace HumanCompanion
         {
             return new List<HumanSkillEntry>
             {
-                new HumanSkillEntry("Guns", 15, true),
-                new HumanSkillEntry("Dodge", 15, true),
-                new HumanSkillEntry("Evasion", 15, true),
-                new HumanSkillEntry("Stealth", 10, true),
+                new HumanSkillEntry("Guns", 10, true),
+                new HumanSkillEntry("Dodge", 10, true),
+                new HumanSkillEntry("Evasion", 10, true),
+                new HumanSkillEntry("Stealth", 5, true),
                 new HumanSkillEntry("Throwing", 5, true)
             };
         }
@@ -289,7 +290,7 @@ namespace HumanCompanion
         {
             return new List<StarterItemEntry>
             {
-                new StarterItemEntry(UnderrailHumanCompanionApi.Standard5mm, 30)
+                new StarterItemEntry(UnderrailHumanCompanionApi.Standard5mm, DefaultAmmoCount)
             };
         }
 
