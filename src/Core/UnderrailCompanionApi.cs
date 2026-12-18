@@ -272,6 +272,9 @@ namespace UnderrailModFramework
         private FieldInfo _cbgIsIncapacitatedField;    // cbg::c (bool)
         private MethodInfo _efkGetStatusMgrMethod;     // efk::a7() -> br5
         private MethodInfo _br5AddStatusMethod;        // br5::a(els, bool, bool, bool) -> ea4
+        private MethodInfo _br5GetEffectsMethod;       // br5::d() -> List<els>
+        private MethodInfo _elsGetIdMethod;            // els::l() -> string
+        private MethodInfo _elsGetStateMethod;         // els::h() -> StatusEffectState
         private ConstructorInfo _axoFearCtor;          // axo::.ctor(int, object)
         private FieldInfo _turnDurationMsField;        // d0u::b (static int)
 
@@ -1164,6 +1167,9 @@ namespace UnderrailModFramework
                 if (br5Type != null && elsType != null)
                 {
                     _br5AddStatusMethod = br5Type.GetMethod("a", any, null, new[] { elsType, typeof(bool), typeof(bool), typeof(bool) }, null);
+                    _br5GetEffectsMethod = br5Type.GetMethod("d", any, null, Type.EmptyTypes, null);
+                    _elsGetIdMethod = elsType.GetMethod("l", any, null, Type.EmptyTypes, null);
+                    _elsGetStateMethod = elsType.GetMethod("h", any, null, Type.EmptyTypes, null);
                 }
                 if (axoType != null)
                 {
@@ -1684,6 +1690,25 @@ namespace UnderrailModFramework
             bool stunned = _cbgIsStunnedField != null && (bool)_cbgIsStunnedField.GetValue(statusFlags);
             bool incap = _cbgIsIncapacitatedField != null && (bool)_cbgIsIncapacitatedField.GetValue(statusFlags);
             return stunned || incap;
+        }
+
+        public bool HasAnyActiveStatusEffect(object efk, ISet<string> effectIds)
+        {
+            if (efk == null || effectIds == null || _efkGetStatusMgrMethod == null ||
+                _br5GetEffectsMethod == null || _elsGetIdMethod == null || _elsGetStateMethod == null)
+                return false;
+            object manager = _efkGetStatusMgrMethod.Invoke(efk, null);
+            if (manager == null) return false;
+            var effects = _br5GetEffectsMethod.Invoke(manager, null) as IList;
+            if (effects == null) return false;
+            for (int i = 0; i < effects.Count; i++)
+            {
+                object effect = effects[i];
+                if (effect != null && effectIds.Contains((string)_elsGetIdMethod.Invoke(effect, null)) &&
+                    Convert.ToInt32(_elsGetStateMethod.Invoke(effect, null)) == 1) // Executing
+                    return true;
+            }
+            return false;
         }
 
         /// <summary>
