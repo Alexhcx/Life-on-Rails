@@ -12,7 +12,7 @@ namespace GunslingerAlly
         private const string CompanionId = "gunslingerAlly";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Gunslinger Ally"; } }
-        public string Version { get { return "1.3.0"; } }
+        public string Version { get { return "1.4.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -22,6 +22,9 @@ namespace GunslingerAlly
         private static readonly Guid CompanionEntityGuid = new Guid("9e4a1b7c-3d2f-4e8a-b5c6-1a9f0e2d8c37");
 
         private const string VencelWaypoint = "global:sgs_vencel";
+        private const string ArenaZoneName = "cc_arena";
+        private const string ArenaReceptionArea = "cc_arena_lower";
+        private const string LanistaWaypoint = "guard_lanista";
 
         private const string GauntletReceptionZoneName = "cc13";
         private const string SgsFriendlyFactionId = "southGateStation";
@@ -101,6 +104,10 @@ namespace GunslingerAlly
             context.Harmony.Patch(
                 api.ZoneEnterMethod,
                 postfix: new HarmonyMethod(moduleType, "OnZoneEnterPostfix"));
+
+            context.Harmony.Patch(
+                api.AreaTransitionMethod,
+                prefix: new HarmonyMethod(moduleType, "OnAreaTransitionPrefix"));
 
             context.Harmony.Patch(
                 api.ZoneExitMethod,
@@ -646,6 +653,81 @@ namespace GunslingerAlly
             }
         }
 
+        // The Arena cutscene moves the player between two areas of the same zone.
+        private static bool OnAreaTransitionPrefix(object __0, object __1)
+        {
+            try
+            {
+                if (_context == null || __0 == null || __1 == null) return true;
+                UnderrailCompanionApi api = _context.GameApi.Companion;
+                if (!IsArenaRing(api, __1) || !string.Equals(api.GetCurrentZoneName(), ArenaZoneName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (IsOurCompanionEntity(api, __0)) return false;
+                if (ReferenceEquals(__0, api.GetPlayerEntity()) && IsRecruited(api) && IsFollowing(api) && !IsDowned(api))
+                {
+                    WaitAtArenaReception(api, FindCompanionInCurrentZone(api));
+                }
+            }
+            catch (Exception ex)
+            {
+                if (_context != null) _context.Logger.Error("Error in OnAreaTransitionPrefix: " + ex);
+            }
+            return true;
+        }
+
+        private static bool IsArenaRing(UnderrailCompanionApi api, object area)
+        {
+            return area != null && string.Equals(api.GetEntityName(area), ArenaZoneName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void WaitAtArenaReception(UnderrailCompanionApi api, object companion)
+        {
+            object zone = api.GetCurrentZone();
+            object area, pos;
+            float x, y, z;
+            if (api.FindWaypoint(zone, LanistaWaypoint, out area, out pos))
+            {
+                api.ReadVector3(pos, out x, out y, out z);
+                x += 4f;
+            }
+            else
+            {
+                // Use the original map coordinates if the waypoint is unavailable during load.
+                area = api.FindAreaByName(zone, ArenaReceptionArea);
+                x = 14f;
+                y = 13f;
+                z = 0f;
+            }
+
+            UnderrailHumanCompanionApi hc = _context.GameApi.HumanCompanion;
+            hc.CloseCompanionEquipmentWindow();
+            SetFollowing(api, false);
+            api.ClearActiveCompanionIf(CompanionId);
+            SaveWaitLocation(api, ArenaZoneName, ArenaReceptionArea, x, y, z);
+            if (companion != null)
+            {
+                ConfigureCompanionBehavior(api, hc, companion, false);
+                api.MoveCharacterToArea(companion, area, api.CreateVector3(x, y, z));
+            }
+            PostLog(_config.CompanionName + " will wait near the Lanista until you return from the Arena.", 240, 210, 120);
+        }
+
+        private static void WaitAtGauntletReception(UnderrailCompanionApi api)
+        {
+            SetFollowing(api, false);
+            api.ClearActiveCompanionIf(CompanionId);
+            if (_hasLastGauntletReceptionPos && !string.IsNullOrEmpty(_lastGauntletReceptionArea))
+            {
+                SaveWaitLocation(api, GauntletReceptionZoneName, _lastGauntletReceptionArea,
+                    _lastGauntletReceptionX, _lastGauntletReceptionY, _lastGauntletReceptionZ);
+            }
+            else
+            {
+                SaveWaitLocation(api, GauntletReceptionZoneName, string.Empty, -1f, -1f, 0f);
+            }
+            PostLog(_config.CompanionName + " cannot enter the Gauntlet and will wait for you at the Gauntlet reception.", 240, 210, 120);
+        }
+
         private static void OnZoneExitPrefix(bool __0)
         {
             try
@@ -665,6 +747,7 @@ namespace GunslingerAlly
                 object current = FindCompanionInCurrentZone(api);
 
                 // Cache reception position when leaving cc13 in case next zone is a Gauntlet map
+                if (__0) _hasLastGauntletReceptionPos = false;
                 if (__0 && string.Equals(curZoneName, GauntletReceptionZoneName, StringComparison.OrdinalIgnoreCase))
                 {
                     object anchor = current ?? api.GetPlayerEntity();
@@ -777,11 +860,45 @@ namespace GunslingerAlly
             bool atHome = string.Equals(zoneName, _config.HomeZone, StringComparison.OrdinalIgnoreCase);
             string waitZone = api.GetGlobalString(KeyWaitZone, string.Empty);
             object existing = FindCompanionInCurrentZone(api);
+            if (IsGauntletZone(zoneName))
+            {
+                // Also handle older saves with a companion already inside the competition.
+                if (existing != null)
+                {
+                    if (recruited && !downed)
+                    {
+                        SaveCurrentHpRatio(gameApi, api, existing);
+                        SaveCompanionEquipmentAndInventory(api, hc, GetCharacterFromEntity(gameApi, api, existing));
+                    }
+                    api.DespawnEntity(existing);
+                    _activeEntity = null;
+                }
+                if (recruited && !downed && (following || IsGauntletZone(waitZone)))
+                {
+                    WaitAtGauntletReception(api);
+                }
+                return;
+            }
+
+            if (recruited && !downed && string.Equals(zoneName, ArenaZoneName, StringComparison.OrdinalIgnoreCase))
+            {
+                object player = api.GetPlayerEntity();
+                bool invalidWait = !following && string.Equals(waitZone, ArenaZoneName, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(api.GetGlobalString(KeyWaitArea), ArenaReceptionArea, StringComparison.OrdinalIgnoreCase);
+                if ((following && player != null && IsArenaRing(api, api.GetEntityArea(player))) ||
+                    (existing != null && IsArenaRing(api, api.GetEntityArea(existing))) || invalidWait)
+                {
+                    WaitAtArenaReception(api, existing);
+                    following = false;
+                    waitZone = ArenaZoneName;
+                }
+            }
+
             if (existing != null)
             {
                 // A save can still contain a stationary copy at the previous home.
                 bool staleHome = !atHome && (!recruited || (!following && string.IsNullOrEmpty(waitZone)));
-                if (staleHome || downed || (recruited && following && api.IsPlayerInVehicle()) || (recruited && following && IsGauntletZone(zoneName)))
+                if (staleHome || downed || (recruited && following && api.IsPlayerInVehicle()))
                 {
                     api.DespawnEntity(existing);
                     _activeEntity = null;
@@ -809,22 +926,6 @@ namespace GunslingerAlly
             // Recruited & Following
             if (following)
             {
-                if (IsGauntletZone(zoneName))
-                {
-                    SetFollowing(api, false);
-                    api.ClearActiveCompanionIf(CompanionId);
-                    if (_hasLastGauntletReceptionPos && !string.IsNullOrEmpty(_lastGauntletReceptionArea))
-                    {
-                        SaveWaitLocation(api, GauntletReceptionZoneName, _lastGauntletReceptionArea, _lastGauntletReceptionX, _lastGauntletReceptionY, _lastGauntletReceptionZ);
-                    }
-                    else
-                    {
-                        SaveWaitLocation(api, GauntletReceptionZoneName, string.Empty, -1f, -1f, 0f);
-                    }
-                    PostLog(_config.CompanionName + " cannot enter the Gauntlet and will wait for you at the Gauntlet reception.", 240, 210, 120);
-                    return;
-                }
-
                 if (api.IsPlayerInVehicle())
                 {
                     return;
@@ -964,6 +1065,8 @@ namespace GunslingerAlly
             }
             if (area == null || pos == null)
             {
+                // Never fall back to the player's position inside the ring.
+                if (string.Equals(api.GetCurrentZoneName(), ArenaZoneName, StringComparison.OrdinalIgnoreCase)) return;
                 object player = api.GetPlayerEntity();
                 if (player == null) return;
                 area = api.GetEntityArea(player);
@@ -1505,15 +1608,13 @@ namespace GunslingerAlly
                 if (_context == null || _config == null) return;
                 UnderrailGameApi gameApi = _context.GameApi;
                 UnderrailCompanionApi api = gameApi.Companion;
-                UnderrailHumanCompanionApi hc = gameApi.HumanCompanion;
                 if (api == null || !IsRecruited(api) || !IsFollowing(api) || IsDowned(api)) return;
                 if (api.IsPlayerInVehicle()) return;
-                if (IsGauntletZone(api.GetCurrentZoneName())) return;
 
                 object existing = FindCompanionInCurrentZone(api);
                 if (existing == null)
                 {
-                    SpawnCompanionNearPlayer(gameApi, api, hc, true);
+                    HandleZoneReady("Disembark");
                 }
             }
             catch { }
@@ -2134,7 +2235,7 @@ namespace GunslingerAlly
                 api.NotifyCompanionActivated(CompanionId, _config.CompanionName);
                 SetFollowing(api, true);
                 ClearWaitLocation(api);
-                SpawnCompanionNearPlayer(gameApi, api, hc, true);
+                HandleZoneReady("Revive");
             }
 
             PostLog(wasDowned
