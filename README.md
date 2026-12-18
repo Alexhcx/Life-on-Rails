@@ -8,7 +8,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
-- `src/Modules/HumanCompanion/` -> Recruitable, build-defined human companion (default **Gunslinger** archetype) with live visual equipment swapping, native side-by-side Paperdoll & Inventory UI, archetype gear restrictions, level-gated feats, real ammo/consumables, and single-active-companion swapping with `DogCompanion`.
+- `src/Modules/gunslingerAlly/` -> Vance, a recruitable **Gunslinger** with live visual equipment swapping, native side-by-side Paperdoll & Inventory UI, archetype gear restrictions, level-gated feats, real ammo/consumables, and single-active-companion swapping with `DogCompanion`.
 - `src/Modules/KillXpThreshold/` -> Configurable minimum player damage percentage (default `25%`) required to earn Classic kill XP when any NPC or companion kills an enemy.
 - `src/Modules/RandomEnemyTargeting/` -> Makes hostile enemies pick their combat target randomly among valid targets instead of always focusing the closest or first target in sight.
 - `build.ps1` -> Compiles the framework, loader, and all modules into `dist/` using Windows' built-in .NET Framework 4.0 `csc.exe`.
@@ -53,7 +53,7 @@ When `UnderrailModLoader.exe` detects a BepInEx installation (`BepInEx.NET.Frame
 - Shares BepInEx's single `0Harmony.dll` (HarmonyX) instance across both BepInEx plugins and all `UnderrailMods` modules (preventing dual-Harmony detour conflicts).
 - Allocates the BepInEx console window when `[Logging.Console] Enabled = true` in `BepInEx/config/BepInEx.cfg`.
 - Chains into BepInEx's preloader and plugin chainloader so `FlippySwitchy` and other BepInEx plugins initialize normally.
-- Loads all enabled `UnderrailMods` modules (`AlliesFriendlyFire`, `DogCompanion`, `HumanCompanion`, `KillXpThreshold`, `RandomEnemyTargeting`) onto the same `underrail.exe` assembly right before the game starts.
+- Loads all enabled `UnderrailMods` modules (`AlliesFriendlyFire`, `DogCompanion`, `gunslingerAlly`, `KillXpThreshold`, `RandomEnemyTargeting`) onto the same `underrail.exe` assembly right before the game starts.
 
 > To disable BepInEx without deleting its files, set `"EnableBepInEx": false` in `UnderrailMods/modules.json` (or pass `--no-bepinex` to `UnderrailModLoader.exe`).
 
@@ -79,7 +79,7 @@ On first launch, the loader creates `UnderrailMods/modules.json`:
       "LoadOrder": 100
     },
     {
-      "Id": "HumanCompanion",
+      "Id": "gunslingerAlly",
       "Enabled": true,
       "LoadOrder": 100
     },
@@ -162,7 +162,7 @@ Adds a recruitable dog companion right outside your quarters at the start of the
   - **Combat Retreat Hotkey**: Press `RetreatHotkey` (default `K`, works only in combat) to make the player shout `"Get back, <DogName>!"` overhead and order the dog to retreat to your side and stay close instead of charging enemies (press again to resume attacking; resets automatically when combat ends).
 - **Level-1 Baseline, Configurable Stats & Player-Style Health Scaling**: Starts at **Level 1** with configurable **`BaseHealth`** (`30` by default, matching the player's base health and using Underrail's native player Constitution bonus and per-level health formula), curated default companion abilities (`STR 7, DEX 8, AGI 10, CON 6, PER 3, WIL 3, INT 3`), and base skills (`Melee 5, Dodge 10, Evasion 10, Stealth 8`). When added to an existing save (or as you level up), automatically scales up to match the player's level. Base health, base abilities, base skills, HP multiplier, and per-level growth are all customizable in `config.json`.
 - **Non-Permanent Death & Universal Doctor Revival**: If your dog falls in combat, he stays downed until you talk to **any doctor** in the game (e.g., Dr. Pasquale at SGS, Dr. Mordre, Dr. Oliver, Formedicator, etc.) and select `"My dog is hurt! Can you heal him?"` to revive and respawn him at full health beside you (also works to heal an injured dog).
-- **Single Active Companion Swap**: When `HumanCompanion` is also enabled, only **one** companion follows you at a time. Recruiting or telling Rex to follow sends your active human companion home (by default, the SGS Level 3 cantina) with their HP, gear, and inventory preserved.
+- **Single Active Companion Swap**: When `gunslingerAlly` is also enabled, only **one** companion follows you at a time. Recruiting or telling Rex to follow sends Vance home (by default, the SGS Level 3 cantina) with his HP, gear, and inventory preserved.
 
 Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config.json`):
 
@@ -296,11 +296,13 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
 
 ---
 
-### 5. `HumanCompanion`
+### 5. `gunslingerAlly`
 
 Look for **SGS Gunslinger** near **Vencel** in the **South Gate Station Level 3 cantina** (`StationAlpha-Level3`, Commons and Cantina). He introduces himself as **Vance**, an SGS scout assigned to help the new recruit. The configurable Gunslinger build uses Underrail's native modular player sprites (`player` / `player_female`) to display equipped gear.
 
-**Upgrading from v1.17.x:** The installer preserves existing settings. To adopt the new defaults, copy `FollowDistance`, `BaseSkills`, and `StarterInventoryItems` from the example below into `UnderrailMods/Modules/HumanCompanion/config.json`. For v1.17.0 or v1.17.1, also update `HomeZone`, `StarterWeaponPath`, and `StarterArmorPath`. An unrecruited companion with an untouched default kit receives the new gear. Recruited companions keep their saved equipment and inventory.
+**Upgrading from `HumanCompanion`:** Run `build.ps1` and `install.ps1` with the game closed. The installer replaces the old DLL with `gunslingerAlly/gunslingerAlly.dll`, moves the existing config, and updates the module ID in `modules.json` while preserving the enabled flag and load order. If both versions have settings, the new settings take precedence and the old config stays in its original folder. Existing saves retain Vance's identity, equipment, inventory, and follow state.
+
+**Upgrading from v1.17.x:** To adopt the new defaults, copy `FollowDistance`, `BaseSkills`, and `StarterInventoryItems` from the example below into `UnderrailMods/Modules/gunslingerAlly/config.json`. For v1.17.0 or v1.17.1, also update `HomeZone`, `StarterWeaponPath`, and `StarterArmorPath`. An unrecruited companion with an untouched default kit receives the new gear.
 
 **Features:**
 - **Native Side-by-Side Paperdoll & Inventory UI**: Talk to your companion and choose `"Let's check your equipment and inventory."` to open Underrail's native character paperdoll + inventory window (`evh`) on the left alongside your own inventory on the right. Drag-and-drop or shift-click weapons, armor, headgear, boots, belts, energy shields, ammo, grenades, and medical hypos directly onto them — visual sprites update immediately in the world!
@@ -312,7 +314,7 @@ Look for **SGS Gunslinger** near **Vencel** in the **South Gate Station Level 3 
 - **Single-Active-Companion Automatic Swap**: Recruiting or telling Vance to follow sends Rex back to your SGS Level 5 quarters. Switching to Rex sends Vance to `HomeZone`. Both retain their HP and belongings.
 - **Full Companion Quality of Life**: Native character-sheet command dialogue (showing Level, HP, active weapon, abilities, skills, active feats, and gear restrictions), cross-zone & save-game persistence of all equipped slots and inventory, synchronized Stealth Mode, combat retreat hotkey (`K`), Jet Ski / vehicle auto-despawn & respawn, Core City Gauntlet reception waiting (`cc13`), false Game-Over guard, safe gear protection on death (`DropGearOnDeath: false` by default), and universal quest-safe doctor revival.
 
-Configuration file (auto-generated at `UnderrailMods/Modules/HumanCompanion/config.json`):
+Configuration file (auto-generated at `UnderrailMods/Modules/gunslingerAlly/config.json`):
 
 ```json
 {
@@ -322,7 +324,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/HumanCompanion/conf
   "Gender": "Male",
   "BlueprintPath": "locale\\creatures\\generichumans\\sgsoldier1",
   "HomeZone": "StationAlpha-Level3",
-  "FollowDistance": 2.0,
+  "FollowDistance": 2.5,
   "KiteDistance": 4,
   "ScaleWithPlayerLevel": true,
   "BaseLevel": 1,
@@ -400,8 +402,8 @@ Configuration file (auto-generated at `UnderrailMods/Modules/HumanCompanion/conf
 ```
 
 - **`CompanionName` / `UnrecruitedName` / `Archetype` / `Gender`**: Companion identity, build label, and modular sprite gender (`"Male"` or `"Female"`).
-- **`HomeZone`** *(default `"StationAlpha-Level3"`)*: Zone where the companion spawns before recruitment and returns when dismissed or swapped out. The default uses a free tile near Vencel's waypoint (`global:sgs_vencel`). Other zones use the `start` waypoint or a free tile near the player.
-- **`FollowDistance`** *(default `2.0`)*: Preferred distance in tiles between the companion and the player while following.
+- **`HomeZone`** *(default `"StationAlpha-Level3"`)*: Zone where the companion spawns before recruitment and returns when dismissed or swapped out. In `GunslingerAllyModule.cs`, `FindHomeSpot` targets one tile along the positive X axis from Vencel's waypoint (`global:sgs_vencel`). `SpawnCompanionAtHome` places Vance on the nearest free tile. Other zones use the `start` waypoint or a free tile near the player.
+- **`FollowDistance`** *(default `2.5`)*: Preferred distance in tiles between the companion and the player while following.
 - **`KiteDistance`** *(default `4`)*: Preferred tile distance maintained from melee enemies by the humanoid ranged combat AI (`humanSoldier`).
 - **`ScaleWithPlayerLevel` / `BaseLevel` / `BaseHealth` / `SkillPointsPerLevel` / `EnableAbilityPointProgression` / `AbilityPointOrder` / `HealthMultiplier`**: Same player-style scaling system as `DogCompanion`.
 - **`BaseAbilities` & `BaseSkills`**: Full archetype stat distribution; skills not listed in `BaseSkills` are zeroed so the companion stays strictly within their build.

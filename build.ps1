@@ -92,5 +92,15 @@ foreach ($mDir in $moduleDirs) {
     if ($LASTEXITCODE -ne 0) { throw "Failed to compile module $modName" }
 }
 
+# The loader scans every module directory, including stale builds from before the rename.
+$legacyDir = Join-Path $modulesOutDir "HumanCompanion"
+if (Test-Path $legacyDir) {
+    foreach ($name in "HumanCompanion.dll", "HumanCompanion.pdb") {
+        $artifact = Join-Path $legacyDir $name
+        if (Test-Path $artifact) { Remove-Item -LiteralPath $artifact }
+    }
+    if (-not (Get-ChildItem -LiteralPath $legacyDir -Force)) { Remove-Item -LiteralPath $legacyDir }
+}
+
 Write-Host ""
 Write-Host "Build completed successfully! Output directory: $distDir"

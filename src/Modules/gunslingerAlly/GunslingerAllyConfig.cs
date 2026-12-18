@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.Serialization;
 using UnderrailModFramework;
 
-namespace HumanCompanion
+namespace GunslingerAlly
 {
     [DataContract]
     public sealed class HumanAbilitiesConfig
@@ -104,7 +104,7 @@ namespace HumanCompanion
     }
 
     [DataContract]
-    public sealed class HumanCompanionConfig
+    public sealed class GunslingerAllyConfig
     {
         internal const string CantinaZone = "StationAlpha-Level3";
         internal const int DefaultAmmoCount = 50;
@@ -148,7 +148,7 @@ namespace HumanCompanion
         [DataMember(Order = 29)] public string RetreatHotkey { get; set; }
         [DataMember(Order = 30)] public string RetreatPlayerBark { get; set; }
 
-        public HumanCompanionConfig()
+        public GunslingerAllyConfig()
         {
             ApplyDefaults();
         }
@@ -167,7 +167,7 @@ namespace HumanCompanion
             Gender = "Male";
             BlueprintPath = @"locale\creatures\generichumans\sgsoldier1";
             HomeZone = CantinaZone;
-            FollowDistance = 2.0f;
+            FollowDistance = 2.5f;
             KiteDistance = 4;
             ScaleWithPlayerLevel = true;
             BaseLevel = 1;
@@ -294,9 +294,9 @@ namespace HumanCompanion
             };
         }
 
-        public static HumanCompanionConfig CreateDefault()
+        public static GunslingerAllyConfig CreateDefault()
         {
-            return new HumanCompanionConfig();
+            return new GunslingerAllyConfig();
         }
     }
 }

@@ -5,14 +5,14 @@ using System.Globalization;
 using HarmonyLib;
 using UnderrailModFramework;
 
-namespace HumanCompanion
+namespace GunslingerAlly
 {
-    public sealed class HumanCompanionModule : IUnderrailModule
+    public sealed class GunslingerAllyModule : IUnderrailModule
     {
-        private const string CompanionId = "HumanCompanion";
+        private const string CompanionId = "gunslingerAlly";
         public string Id { get { return CompanionId; } }
-        public string Name { get { return "Human Companion"; } }
-        public string Version { get { return "1.1.0"; } }
+        public string Name { get { return "Gunslinger Ally"; } }
+        public string Version { get { return "1.2.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -55,7 +55,7 @@ namespace HumanCompanion
         private const float FollowTargetMargin = 1.2f;
 
         private static ModContext _context;
-        private static HumanCompanionConfig _config;
+        private static GunslingerAllyConfig _config;
         private static CompanionStatsSnapshot _blueprintBaseline;
         private static object _activeEntity;
         private static object _lastSpawnedEfk;
@@ -78,7 +78,7 @@ namespace HumanCompanion
         public void Initialize(ModContext context)
         {
             _context = context;
-            _config = context.LoadConfig(HumanCompanionConfig.CreateDefault);
+            _config = context.LoadConfig(GunslingerAllyConfig.CreateDefault);
             _config.EnsureDefaults();
             context.SaveConfig(_config);
 
@@ -87,7 +87,7 @@ namespace HumanCompanion
                 gameApi.Companion == null || !gameApi.Companion.IsInitialized ||
                 gameApi.HumanCompanion == null || !gameApi.HumanCompanion.IsInitialized)
             {
-                context.Logger.Error("Companion/HumanCompanion APIs are not ready; HumanCompanion patches were not applied.");
+                context.Logger.Error("Companion APIs are not ready; Gunslinger Ally patches were not applied.");
                 return;
             }
 
@@ -95,87 +95,88 @@ namespace HumanCompanion
             UnderrailHumanCompanionApi hc = gameApi.HumanCompanion;
 
             api.RegisterCompanionController(Id, OnDismissedForAnotherCompanion);
+            Type moduleType = typeof(GunslingerAllyModule);
 
             // Zone / Load / Save lifecycle
             context.Harmony.Patch(
                 api.ZoneEnterMethod,
-                postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnZoneEnterPostfix"));
+                postfix: new HarmonyMethod(moduleType, "OnZoneEnterPostfix"));
 
             context.Harmony.Patch(
                 api.ZoneExitMethod,
-                prefix: new HarmonyMethod(typeof(HumanCompanionModule), "OnZoneExitPrefix"));
+                prefix: new HarmonyMethod(moduleType, "OnZoneExitPrefix"));
 
             context.Harmony.Patch(
                 api.LoadGameMethod,
-                postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnLoadGamePostfix"));
+                postfix: new HarmonyMethod(moduleType, "OnLoadGamePostfix"));
 
             if (hc.SaveGameMethod != null)
             {
                 context.Harmony.Patch(
                     hc.SaveGameMethod,
-                    prefix: new HarmonyMethod(typeof(HumanCompanionModule), "OnSaveGamePrefix"));
+                    prefix: new HarmonyMethod(moduleType, "OnSaveGamePrefix"));
             }
 
             // AI behavior & smooth FollowTarget
             context.Harmony.Patch(
                 api.AiCreateBehaviorMethod,
-                postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnAiCreateBehaviorPostfix"));
+                postfix: new HarmonyMethod(moduleType, "OnAiCreateBehaviorPostfix"));
 
             context.Harmony.Patch(
                 api.AiUpdateTickMethod,
-                postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnAiUpdateTickPostfix"));
+                postfix: new HarmonyMethod(moduleType, "OnAiUpdateTickPostfix"));
 
             if (api.FollowTargetStartActionMethod != null)
             {
                 context.Harmony.Patch(
                     api.FollowTargetStartActionMethod,
-                    postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnFollowTargetStartActionPostfix"));
+                    postfix: new HarmonyMethod(moduleType, "OnFollowTargetStartActionPostfix"));
             }
 
             // Dialogues & Doctor revival
             context.Harmony.Patch(
                 api.StartDialogByNameMethod,
-                prefix: new HarmonyMethod(typeof(HumanCompanionModule), "OnStartDialogByNamePrefix"));
+                prefix: new HarmonyMethod(moduleType, "OnStartDialogByNamePrefix"));
 
             context.Harmony.Patch(
                 api.StartDialogByModelMethod,
-                prefix: new HarmonyMethod(typeof(HumanCompanionModule), "OnStartDialogByModelPrefix"));
+                prefix: new HarmonyMethod(moduleType, "OnStartDialogByModelPrefix"));
 
             context.Harmony.Patch(
                 api.DialogExecuteActionsMethod,
-                postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnDialogExecuteActionsPostfix"));
+                postfix: new HarmonyMethod(moduleType, "OnDialogExecuteActionsPostfix"));
 
             if (api.DialogNodeGetResponsesMethod != null)
             {
                 context.Harmony.Patch(
                     api.DialogNodeGetResponsesMethod,
-                    prefix: new HarmonyMethod(typeof(HumanCompanionModule), "OnDialogNodeGetResponsesPrefix"));
+                    prefix: new HarmonyMethod(moduleType, "OnDialogNodeGetResponsesPrefix"));
             }
 
             // Death, loot, player-death guard, and player-style MaxHP
             context.Harmony.Patch(
                 gameApi.CharacterDieMethod,
-                postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnCharacterDiePostfix"));
+                postfix: new HarmonyMethod(moduleType, "OnCharacterDiePostfix"));
 
             if (api.GenerateDeathLootMethod != null)
             {
                 context.Harmony.Patch(
                     api.GenerateDeathLootMethod,
-                    postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnGenerateDeathLootPostfix"));
+                    postfix: new HarmonyMethod(moduleType, "OnGenerateDeathLootPostfix"));
             }
 
             if (api.PlayerDeathEventHandlerMethod != null)
             {
                 context.Harmony.Patch(
                     api.PlayerDeathEventHandlerMethod,
-                    prefix: new HarmonyMethod(typeof(HumanCompanionModule), "OnPlayerDeathEventPrefix"));
+                    prefix: new HarmonyMethod(moduleType, "OnPlayerDeathEventPrefix"));
             }
 
             if (api.RecalcHealthMethod != null)
             {
                 context.Harmony.Patch(
                     api.RecalcHealthMethod,
-                    prefix: new HarmonyMethod(typeof(HumanCompanionModule), "OnRecalcHealthPrefix"));
+                    prefix: new HarmonyMethod(moduleType, "OnRecalcHealthPrefix"));
             }
 
             // Combat start/end, retreat hotkey, vehicles
@@ -183,45 +184,45 @@ namespace HumanCompanion
             {
                 context.Harmony.Patch(
                     gameApi.StartCombatMethod,
-                    prefix: new HarmonyMethod(typeof(HumanCompanionModule), "OnStartCombatPrefix"));
+                    prefix: new HarmonyMethod(moduleType, "OnStartCombatPrefix"));
             }
 
             if (gameApi.EndCombatMethod != null)
             {
                 context.Harmony.Patch(
                     gameApi.EndCombatMethod,
-                    postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnEndCombatPostfix"));
+                    postfix: new HarmonyMethod(moduleType, "OnEndCombatPostfix"));
             }
 
             if (api.HasCombatRetreatApi && api.AiCombatUpdateMethod != null)
             {
                 context.Harmony.Patch(
                     api.AiCombatUpdateMethod,
-                    prefix: new HarmonyMethod(typeof(HumanCompanionModule), "OnAiCombatUpdatePrefix"));
+                    prefix: new HarmonyMethod(moduleType, "OnAiCombatUpdatePrefix"));
             }
 
             if (api.HasHotkeyApi && api.PlayfieldKeyDownMethod != null)
             {
                 context.Harmony.Patch(
                     api.PlayfieldKeyDownMethod,
-                    postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnPlayfieldKeyDownPostfix"));
+                    postfix: new HarmonyMethod(moduleType, "OnPlayfieldKeyDownPostfix"));
             }
 
             if (api.HasVehicleApi)
             {
                 context.Harmony.Patch(
                     api.MountVehicleMethod,
-                    postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnMountVehiclePostfix"));
+                    postfix: new HarmonyMethod(moduleType, "OnMountVehiclePostfix"));
 
                 context.Harmony.Patch(
                     api.DisembarkVehicleMethod,
-                    postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnDisembarkVehiclePostfix"));
+                    postfix: new HarmonyMethod(moduleType, "OnDisembarkVehiclePostfix"));
 
                 if (api.DismountDreadnoughtMethod != null)
                 {
                     context.Harmony.Patch(
                         api.DismountDreadnoughtMethod,
-                        postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnDisembarkVehiclePostfix"));
+                        postfix: new HarmonyMethod(moduleType, "OnDisembarkVehiclePostfix"));
                 }
             }
 
@@ -230,29 +231,29 @@ namespace HumanCompanion
             {
                 context.Harmony.Patch(
                     api.ItemTransferMethod,
-                    prefix: new HarmonyMethod(typeof(HumanCompanionModule), "OnItemTransferPrefix"),
-                    postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnItemTransferPostfix"));
+                    prefix: new HarmonyMethod(moduleType, "OnItemTransferPrefix"),
+                    postfix: new HarmonyMethod(moduleType, "OnItemTransferPostfix"));
             }
 
             if (hc.EvhUpdateTitleMethod != null)
             {
                 context.Harmony.Patch(
                     hc.EvhUpdateTitleMethod,
-                    postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnEvhUpdateTitlePostfix"));
+                    postfix: new HarmonyMethod(moduleType, "OnEvhUpdateTitlePostfix"));
             }
 
             if (hc.EvhItemMouseClickMethod != null)
             {
                 context.Harmony.Patch(
                     hc.EvhItemMouseClickMethod,
-                    prefix: new HarmonyMethod(typeof(HumanCompanionModule), "OnEvhItemMouseClickPrefix"));
+                    prefix: new HarmonyMethod(moduleType, "OnEvhItemMouseClickPrefix"));
             }
 
             if (hc.ClosePlayerInventoryMethod != null)
             {
                 context.Harmony.Patch(
                     hc.ClosePlayerInventoryMethod,
-                    postfix: new HarmonyMethod(typeof(HumanCompanionModule), "OnClosePlayerInventoryPostfix"));
+                    postfix: new HarmonyMethod(moduleType, "OnClosePlayerInventoryPostfix"));
             }
 
             context.Logger.Info(string.Format(
@@ -414,7 +415,7 @@ namespace HumanCompanion
                 var items = _config.StarterInventoryItems;
                 if (items == null || items.Count != 1 || items[0] == null
                     || items[0].ItemPath != UnderrailHumanCompanionApi.Standard5mm
-                    || items[0].Count != HumanCompanionConfig.DefaultAmmoCount) return false;
+                    || items[0].Count != GunslingerAllyConfig.DefaultAmmoCount) return false;
             }
             foreach (string slot in EquipSlotKeys)
             {
@@ -741,6 +742,12 @@ namespace HumanCompanion
             bool following = IsFollowing(api);
             bool downed = IsDowned(api);
 
+            // Older saves store the former module ID as the active companion.
+            if (string.Equals(api.GetActiveCompanionId(), "HumanCompanion", StringComparison.OrdinalIgnoreCase))
+            {
+                api.SetGlobalString(UnderrailCompanionApi.ActiveCompanionPropertyKey, CompanionId);
+            }
+
             // Enforce single-active-companion invariant across saves
             if (recruited && following && !downed)
             {
@@ -866,7 +873,7 @@ namespace HumanCompanion
 
         private static bool FindHomeSpot(UnderrailCompanionApi api, object zone, out object area, out object pos)
         {
-            if (string.Equals(_config.HomeZone, HumanCompanionConfig.CantinaZone, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(_config.HomeZone, GunslingerAllyConfig.CantinaZone, StringComparison.OrdinalIgnoreCase))
             {
                 // The waypoint remains available even if Vencel has moved or died.
                 if (api.FindWaypoint(zone, VencelWaypoint, out area, out pos))
@@ -1012,7 +1019,7 @@ namespace HumanCompanion
             hc.SetHumanVisualModel(amc, _config.IsFemale());
 
             // Wire native dialogue & speech aspects
-            api.AttachDialogAspect(entity, HumanCompanionDialogBuilder.DialogModelName, HumanCompanionDialogBuilder.ActorId);
+            api.AttachDialogAspect(entity, GunslingerAllyDialogBuilder.DialogModelName, GunslingerAllyDialogBuilder.ActorId);
             api.EnsureSpeechAspect(entity);
 
             // Configure humanoid AI & FollowTarget
@@ -1069,7 +1076,7 @@ namespace HumanCompanion
             }
 
             hc.SetHumanVisualModel(amc, _config.IsFemale());
-            api.AttachDialogAspect(entity, HumanCompanionDialogBuilder.DialogModelName, HumanCompanionDialogBuilder.ActorId);
+            api.AttachDialogAspect(entity, GunslingerAllyDialogBuilder.DialogModelName, GunslingerAllyDialogBuilder.ActorId);
             api.EnsureSpeechAspect(entity);
             ConfigureCompanionBehavior(api, hc, entity, recruited && following);
         }
@@ -1131,7 +1138,7 @@ namespace HumanCompanion
                 EnableAbilityPointProgression = _config.EnableAbilityPointProgression,
                 AbilityPointOrder = _config.AbilityPointOrder != null
                     ? new List<string>(_config.AbilityPointOrder)
-                    : HumanCompanionConfig.CreateDefaultAbilityPointOrder(),
+                    : GunslingerAllyConfig.CreateDefaultAbilityPointOrder(),
                 HealthMultiplier = _config.HealthMultiplier,
                 AbilityOverrides = _config.BaseAbilities != null ? _config.BaseAbilities.ToOverrideDictionary() : null,
                 SkillOverrides = skillOverrides,
@@ -1748,7 +1755,7 @@ namespace HumanCompanion
                 UnderrailCompanionApi api = gameApi.Companion;
                 if (api == null || !api.IsInitialized) return true;
 
-                if (string.Equals(__0, HumanCompanionDialogBuilder.DialogModelName, StringComparison.Ordinal) ||
+                if (string.Equals(__0, GunslingerAllyDialogBuilder.DialogModelName, StringComparison.Ordinal) ||
                     IsOurCompanionEntity(api, __2))
                 {
                     object dialog = BuildLiveCompanionDialog(gameApi, api, __2);
@@ -1780,7 +1787,7 @@ namespace HumanCompanion
                 UnderrailCompanionApi api = gameApi.Companion;
                 if (api == null || !api.IsInitialized) return;
 
-                HumanCompanionDialogBuilder.RemoveInjectedDoctorChoices(api, _injectedDoctorHubNodes);
+                GunslingerAllyDialogBuilder.RemoveInjectedDoctorChoices(api, _injectedDoctorHubNodes);
                 _injectedDoctorHubNodes.Clear();
                 _inDoctorConversation = false;
 
@@ -1791,7 +1798,7 @@ namespace HumanCompanion
                 bool injured = !downed && IsCompanionInjured(gameApi, api);
                 if (!downed && !injured) return;
 
-                if (HumanCompanionDialogBuilder.IsDoctorConversation(api, __0, null, __2))
+                if (GunslingerAllyDialogBuilder.IsDoctorConversation(api, __0, null, __2))
                 {
                     _inDoctorConversation = true;
                 }
@@ -1812,9 +1819,9 @@ namespace HumanCompanion
                 bool injured = !downed && IsCompanionInjured(gameApi, api);
                 if (!downed && !injured) return;
 
-                if (HumanCompanionDialogBuilder.IsDoctorServiceHubNode(api, __instance))
+                if (GunslingerAllyDialogBuilder.IsDoctorServiceHubNode(api, __instance))
                 {
-                    if (HumanCompanionDialogBuilder.InjectChoiceIntoServiceNode(api, __instance, _config, downed))
+                    if (GunslingerAllyDialogBuilder.InjectChoiceIntoServiceNode(api, __instance, _config, downed))
                     {
                         _injectedDoctorHubNodes.Add(__instance);
                     }
@@ -1836,35 +1843,35 @@ namespace HumanCompanion
                 string tag = api.GetChoiceTag(__instance) as string;
                 if (string.IsNullOrEmpty(tag)) return;
 
-                if (tag == HumanCompanionDialogBuilder.TagRecruit)
+                if (tag == GunslingerAllyDialogBuilder.TagRecruit)
                 {
                     HandleRecruit(gameApi, api, hc);
                 }
-                else if (tag == HumanCompanionDialogBuilder.TagOpenGear)
+                else if (tag == GunslingerAllyDialogBuilder.TagOpenGear)
                 {
                     HandleOpenGear(gameApi, api, hc);
                 }
-                else if (tag == HumanCompanionDialogBuilder.TagFollow)
+                else if (tag == GunslingerAllyDialogBuilder.TagFollow)
                 {
                     HandleSetFollowing(api, hc, true);
                 }
-                else if (tag == HumanCompanionDialogBuilder.TagWait)
+                else if (tag == GunslingerAllyDialogBuilder.TagWait)
                 {
                     HandleSetFollowing(api, hc, false);
                 }
-                else if (tag == HumanCompanionDialogBuilder.TagPassive)
+                else if (tag == GunslingerAllyDialogBuilder.TagPassive)
                 {
                     HandleSetPassive(gameApi, api, true);
                 }
-                else if (tag == HumanCompanionDialogBuilder.TagAggressive)
+                else if (tag == GunslingerAllyDialogBuilder.TagAggressive)
                 {
                     HandleSetPassive(gameApi, api, false);
                 }
-                else if (tag == HumanCompanionDialogBuilder.TagDismissHome)
+                else if (tag == GunslingerAllyDialogBuilder.TagDismissHome)
                 {
                     HandleDismissHome(gameApi, api, hc);
                 }
-                else if (tag == HumanCompanionDialogBuilder.TagDoctorHeal)
+                else if (tag == GunslingerAllyDialogBuilder.TagDoctorHeal)
                 {
                     HandleDoctorReviveOrHeal(gameApi, api, hc);
                 }
@@ -1935,7 +1942,7 @@ namespace HumanCompanion
             string activeId = api.GetActiveCompanionId();
             bool anotherActive = !string.IsNullOrEmpty(activeId) && !string.Equals(activeId, CompanionId, StringComparison.OrdinalIgnoreCase);
 
-            return HumanCompanionDialogBuilder.BuildCompanionDialog(
+            return GunslingerAllyDialogBuilder.BuildCompanionDialog(
                 api,
                 _config,
                 recruited,
@@ -2082,7 +2089,7 @@ namespace HumanCompanion
         private static void HandleDoctorReviveOrHeal(UnderrailGameApi gameApi, UnderrailCompanionApi api, UnderrailHumanCompanionApi hc)
         {
             _inDoctorConversation = false;
-            HumanCompanionDialogBuilder.RemoveInjectedDoctorChoices(api, _injectedDoctorHubNodes);
+            GunslingerAllyDialogBuilder.RemoveInjectedDoctorChoices(api, _injectedDoctorHubNodes);
             _injectedDoctorHubNodes.Clear();
 
             bool wasDowned = IsDowned(api);

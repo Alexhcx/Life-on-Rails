@@ -3,9 +3,9 @@ using System.Collections;
 using System.Collections.Generic;
 using UnderrailModFramework;
 
-namespace HumanCompanion
+namespace GunslingerAlly
 {
-    internal static class HumanCompanionDialogBuilder
+    internal static class GunslingerAllyDialogBuilder
     {
         public const string DialogModelName = "mod_human_companion";
         public const string ActorId = "mod_human_companion_actor";
@@ -41,7 +41,7 @@ namespace HumanCompanion
 
         public static object BuildCompanionDialog(
             UnderrailCompanionApi api,
-            HumanCompanionConfig config,
+            GunslingerAllyConfig config,
             bool recruited,
             bool following,
             bool passive,
@@ -67,7 +67,7 @@ namespace HumanCompanion
 
                 string restrictions = DescribeRestrictions(config);
                 string intro = string.Format(
-                    "So, you are the new recruit? My name is {0}—I am a scout here at the SGS—and I have been assigned to lend you a hand. Well, shall we get going?" +
+                    "So, you are the new recruit? My name is {0}. I am a scout here at the SGS and I have been assigned to lend you a hand. Well, shall we go??" +
                     "\r\n\r\n[Archetype: {1} | {2}]{3}",
                     config.CompanionName,
                     config.Archetype,
@@ -90,7 +90,7 @@ namespace HumanCompanion
             string modeText = (following ? "Following" : "Waiting") + ", " + (passive ? "Passive" : "Aggressive");
             string weaponText = string.IsNullOrEmpty(equippedWeaponName) ? "Unarmed" : equippedWeaponName;
             string statusLine = string.Format(
-                "\"Ready when you are. What's the call?\"\r\n\r\n" +
+                "Ready when you are. What's the call?" +
                 "[{0} ({1}) | Level {2} | HP: {3}/{4} | Weapon: {5} | Mode: {6}]",
                 config.CompanionName, config.Archetype, level, curHp, maxHp, weaponText, modeText);
 
@@ -164,7 +164,7 @@ namespace HumanCompanion
             return dialog;
         }
 
-        private static string DescribeRestrictions(HumanCompanionConfig config)
+        private static string DescribeRestrictions(GunslingerAllyConfig config)
         {
             string weaponPart = (config.AllowedWeaponSubtypes != null && config.AllowedWeaponSubtypes.Count > 0)
                 ? "Weapons: Pistols only"
@@ -319,7 +319,7 @@ namespace HumanCompanion
         public static bool InjectChoiceIntoServiceNode(
             UnderrailCompanionApi api,
             object hubNode,
-            HumanCompanionConfig config,
+            GunslingerAllyConfig config,
             bool companionIsDowned)
         {
             if (hubNode == null) return false;

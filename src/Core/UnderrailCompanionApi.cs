@@ -2931,7 +2931,7 @@ namespace UnderrailModFramework
         }
 
         // =====================================================================
-        // Shared Single-Active-Companion Coordinator (DogCompanion <-> HumanCompanion)
+        // Shared Single-Active-Companion Coordinator
         // =====================================================================
 
         public const string ActiveCompanionPropertyKey = "mod_active_companion";
