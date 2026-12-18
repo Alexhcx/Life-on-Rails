@@ -5,6 +5,14 @@ using System.Reflection;
 
 namespace UnderrailModFramework
 {
+    public enum AiCombatArchetype
+    {
+        Unknown,
+        Melee,
+        Ranged,
+        Psi
+    }
+
     /// <summary>
     /// Represents a single valid hostile target candidate gathered from an AI's combat perception memory.
     /// </summary>
@@ -102,6 +110,11 @@ namespace UnderrailModFramework
         private MethodInfo _efkHasAnyFlagMethod;    // efk::b(d8o) -> bool
         private object _stasisCheckFlagEnumVal;     // (d8o)7L
         private MethodInfo _distanceMethod;         // aw1::b(b0b, b0b) -> double
+
+        // Optional combat style accessors. Target selection also works without them.
+        private MethodInfo _getPsiAbilities, _getAbilityCount, _getCombatStats;
+        private MethodInfo _getActiveWeapon, _getWeaponDefinition, _isMeleeWeapon;
+        private bool _reportedArchetypeError;
 
         // Vanilla string keys
         private string _keyFixedEnemy = "FixedEnemy";
@@ -265,6 +278,7 @@ namespace UnderrailModFramework
                 Req("efk::b(d8o)", _efkHasAnyFlagMethod);
                 Req("aw1::b(b0b, b0b)", _distanceMethod);
 
+                ResolveArchetypeMethods(efkType, Any);
                 IsInitialized = true;
                 _logger.Info("UnderrailAiApi initialized successfully.");
             }
@@ -272,6 +286,57 @@ namespace UnderrailModFramework
             {
                 IsInitialized = false;
                 _logger.Error("Failed to initialize UnderrailAiApi: " + ex);
+            }
+        }
+
+        private void ResolveArchetypeMethods(Type efk, BindingFlags flags)
+        {
+            try
+            {
+                _getPsiAbilities = efk.GetMethod("ad", flags, null, Type.EmptyTypes, null);
+                _getAbilityCount = ReqType("cyr").GetMethod("a", flags, null, Type.EmptyTypes, null);
+                _getCombatStats = efk.GetMethod("u", flags, null, Type.EmptyTypes, null);
+                _getActiveWeapon = ReqType("dcu").GetMethod("u", flags, null, Type.EmptyTypes, null);
+                _getWeaponDefinition = ReqType("cd1").GetMethod("fu", flags, null, Type.EmptyTypes, null);
+                _isMeleeWeapon = ReqType("euf").GetMethod("b", flags, null, new[] { ReqType("bke") }, null);
+                if (_getPsiAbilities == null || _getAbilityCount == null || _getCombatStats == null ||
+                    _getActiveWeapon == null || _getWeaponDefinition == null || _isMeleeWeapon == null)
+                    throw new MissingMemberException("Missing psi or weapon accessor.");
+            }
+            catch (Exception ex)
+            {
+                _isMeleeWeapon = null;
+                _logger.Warn("Combat archetypes unavailable; using global targeting rules. " + ex.Message);
+            }
+        }
+
+        public AiCombatArchetype GetCombatArchetype(object efk)
+        {
+            if (efk == null || _isMeleeWeapon == null) return AiCombatArchetype.Unknown;
+            try
+            {
+                // The Psi capability list excludes ordinary attacks, gear and untrained psi potential.
+                object psi = _getPsiAbilities.Invoke(efk, null);
+                if (psi != null && (int)_getAbilityCount.Invoke(psi, null) > 0)
+                    return AiCombatArchetype.Psi;
+
+                // dcu.u() also supplies natural attacks and unarmed defaults. The native
+                // range check works for creature weapons without a WeaponSubtype.
+                object stats = _getCombatStats.Invoke(efk, null);
+                object weapon = stats != null ? _getActiveWeapon.Invoke(stats, null) : null;
+                object definition = weapon != null ? _getWeaponDefinition.Invoke(weapon, null) : null;
+                if (definition == null) return AiCombatArchetype.Unknown;
+                return (bool)_isMeleeWeapon.Invoke(null, new[] { definition })
+                    ? AiCombatArchetype.Melee : AiCombatArchetype.Ranged;
+            }
+            catch (Exception ex)
+            {
+                if (!_reportedArchetypeError)
+                {
+                    _reportedArchetypeError = true;
+                    _logger.Warn("Could not classify attacker; using global targeting rules. " + ex.GetBaseException().Message);
+                }
+                return AiCombatArchetype.Unknown;
             }
         }
 

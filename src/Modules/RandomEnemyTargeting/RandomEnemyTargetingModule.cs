@@ -11,11 +11,11 @@ namespace RandomEnemyTargeting
     {
         public string Id { get { return "RandomEnemyTargeting"; } }
         public string Name { get { return "Random Enemy Targeting"; } }
-        public string Version { get { return "1.0.3"; } }
+        public string Version { get { return "1.1.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
-            get { return "Makes hostile enemies choose their combat target randomly among valid targets instead of always focusing the closest or first target in sight."; }
+            get { return "Randomizes combat targets with separate targeting rules for melee, ranged and psi attackers."; }
         }
 
         private static ModContext _context;
@@ -142,28 +142,32 @@ namespace RandomEnemyTargeting
                 UnderrailAiApi ai = _context.GameApi.Ai;
                 if (ai == null || !ai.IsInitialized) return;
 
-                if (_config.OnlyHostileToPlayer && !ai.IsAiHostileToPlayer(__instance))
+                object entity = ai.GetEntityFromAi(__instance);
+                object attacker = ai.GetCharacterAspectFromEntity(entity);
+                if (_config.OnlyHostileToPlayer && !ai.IsCharacterAspectHostileToPlayer(attacker))
                 {
                     return;
                 }
 
-                object entity = ai.GetEntityFromAi(__instance);
                 Guid attackerGuid = ai.GetEntityGuid(entity);
                 if (attackerGuid == Guid.Empty) return;
 
-                if (!_randomizedThisCombat.Contains(attackerGuid))
+                // An unused request from a skipped turn must not override this turn's profile.
+                _pendingTurnRetarget.Remove(attackerGuid);
+                if (_randomizedThisCombat.Add(attackerGuid))
                 {
                     // Always randomize on the combatant's first turn so real-time pre-combat targeting
                     // does not lock them onto whichever ally walked into sight first.
-                    _randomizedThisCombat.Add(attackerGuid);
                     _pendingTurnRetarget.Add(attackerGuid);
+                    return;
                 }
-                else if (_config.ReevaluateEachTurn && _config.ReevaluateChancePercent > 0)
+
+                object character = _context.GameApi.GetCharacterFromAspect(attacker);
+                TargetingRules rules = _config.GetRules(ai.GetCombatArchetype(character));
+                int chance = rules.ReevaluateChancePercent;
+                if (rules.ReevaluateEachTurn && chance > 0 && (chance >= 100 || _rng.Next(100) < chance))
                 {
-                    if (_config.ReevaluateChancePercent >= 100 || _rng.Next(100) < _config.ReevaluateChancePercent)
-                    {
-                        _pendingTurnRetarget.Add(attackerGuid);
-                    }
+                    _pendingTurnRetarget.Add(attackerGuid);
                 }
             }
             catch (Exception ex)
@@ -175,7 +179,7 @@ namespace RandomEnemyTargeting
         /// <summary>
         /// Postfix on cf4::a() ("Should clear current PrimaryTarget and re-select?").
         /// Consumes the once-per-turn retarget flag so the enemy clears its stale target and runs bq1::f7(),
-        /// but only when at least 2 eligible targets exist (so we never needlessly clear a sole target).
+        /// when there are alternatives or the only eligible target differs from the current one.
         /// </summary>
         private static void OnShouldClearTargetPostfix(object __instance, ref bool __result)
         {
@@ -211,7 +215,8 @@ namespace RandomEnemyTargeting
                     return;
                 }
 
-                List<AiTargetCandidate> pool = BuildCandidatePool(eval);
+                AiCombatArchetype archetype = ai.GetCombatArchetype(eval.AttackerEfk);
+                List<AiTargetCandidate> pool = BuildCandidatePool(eval, _config.GetRules(archetype));
                 if (pool.Count >= 2)
                 {
                     __result = true;
@@ -267,7 +272,8 @@ namespace RandomEnemyTargeting
                     return true;
                 }
 
-                List<AiTargetCandidate> pool = BuildCandidatePool(eval);
+                AiCombatArchetype archetype = ai.GetCombatArchetype(eval.AttackerEfk);
+                List<AiTargetCandidate> pool = BuildCandidatePool(eval, _config.GetRules(archetype));
                 if (pool.Count == 0)
                 {
                     return true;
@@ -290,10 +296,11 @@ namespace RandomEnemyTargeting
                             pool[i].Distance,
                             pool[i].IsVisible ? ", LoS" : "");
                     }
+                    string attackerLabel = eval.AttackerName + " [" + archetype + "]";
                     string logMsg = string.Format(
                         CultureInfo.InvariantCulture,
                         "{0} randomly targeted '{1}' (d={2:0.0}) from {3} candidate(s): [{4}]",
-                        eval.AttackerName,
+                        attackerLabel,
                         chosen.TargetName,
                         chosen.Distance,
                         pool.Count,
@@ -303,7 +310,7 @@ namespace RandomEnemyTargeting
                         string.Format(
                             CultureInfo.InvariantCulture,
                             "[RandomTarget] {0} -> {1} (d={2:0.0}) [{3}]",
-                            eval.AttackerName,
+                            attackerLabel,
                             chosen.TargetName,
                             chosen.Distance,
                             sb.ToString()),
@@ -319,7 +326,7 @@ namespace RandomEnemyTargeting
             }
         }
 
-        private static List<AiTargetCandidate> BuildCandidatePool(AiTargetEvaluation eval)
+        private static List<AiTargetCandidate> BuildCandidatePool(AiTargetEvaluation eval, TargetingRules rules)
         {
             List<AiTargetCandidate> tier1 = new List<AiTargetCandidate>();
             List<AiTargetCandidate> tier2 = new List<AiTargetCandidate>();
@@ -348,7 +355,7 @@ namespace RandomEnemyTargeting
 
             if (pool.Count <= 1) return pool;
 
-            if (_config.PreferVisibleTargets)
+            if (rules.PreferVisibleTargets)
             {
                 List<AiTargetCandidate> visiblePool = new List<AiTargetCandidate>();
                 for (int i = 0; i < pool.Count; i++)
@@ -363,12 +370,12 @@ namespace RandomEnemyTargeting
 
             if (pool.Count <= 1) return pool;
 
-            if (_config.MaxTargetDistance > 0f)
+            if (rules.MaxTargetDistance > 0f)
             {
                 List<AiTargetCandidate> inRangePool = new List<AiTargetCandidate>();
                 for (int i = 0; i < pool.Count; i++)
                 {
-                    if (pool[i].Distance <= _config.MaxTargetDistance) inRangePool.Add(pool[i]);
+                    if (pool[i].Distance <= rules.MaxTargetDistance) inRangePool.Add(pool[i]);
                 }
                 if (inRangePool.Count > 0)
                 {
