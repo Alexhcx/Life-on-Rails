@@ -12,6 +12,11 @@ namespace RandomEnemyTargeting
             "trapped", "hopperTrapped", "offBalance"
         };
 
+        private static readonly HashSet<string> PsiVulnerableEffects = new HashSet<string>(VulnerableEffects, StringComparer.Ordinal)
+        {
+            "frozen", "shortCircuited", "chilled", "fear"
+        };
+
         public static double GetWeight(UnderrailGameApi game, AiTargetCandidate candidate, WeightedOverrides rules)
         {
             // Perception memory can contain targets the attacker can no longer see.
@@ -29,9 +34,10 @@ namespace RandomEnemyTargeting
             }
 
             // Stunned and Incapacitated are native flags. Multiple effects grant one bonus.
+            var effects = rules is PsiOverrides ? PsiVulnerableEffects : VulnerableEffects;
             if (rules.VulnerableWeight > 0f &&
                 (game.Companion.IsCharacterIncapacitated(character) ||
-                 game.Companion.HasAnyActiveStatusEffect(character, VulnerableEffects)))
+                 game.Companion.HasAnyActiveStatusEffect(character, effects)))
                 weight += rules.VulnerableWeight;
 
             return weight;
