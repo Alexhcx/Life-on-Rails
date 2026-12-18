@@ -11,7 +11,7 @@ namespace RandomEnemyTargeting
     {
         public string Id { get { return "RandomEnemyTargeting"; } }
         public string Name { get { return "Random Enemy Targeting"; } }
-        public string Version { get { return "1.1.0"; } }
+        public string Version { get { return "1.2.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -238,7 +238,7 @@ namespace RandomEnemyTargeting
 
         /// <summary>
         /// Prefix on bq1::f7() (Underrail's turn-based primary target selector).
-        /// Replaces deterministic closest-target selection with uniform random selection from the highest-priority
+        /// Replaces deterministic closest-target selection with random selection from the highest-priority
         /// valid target pool while preserving stealth, faction hostility, turret LoS, stasis, force-field, and scripted rules.
         /// </summary>
         private static bool OnSelectTargetPrefix(object __instance, ref object __result)
@@ -273,13 +273,27 @@ namespace RandomEnemyTargeting
                 }
 
                 AiCombatArchetype archetype = ai.GetCombatArchetype(eval.AttackerEfk);
-                List<AiTargetCandidate> pool = BuildCandidatePool(eval, _config.GetRules(archetype));
+                TargetingRules rules = _config.GetRules(archetype);
+                List<AiTargetCandidate> pool = BuildCandidatePool(eval, rules);
                 if (pool.Count == 0)
                 {
                     return true;
                 }
 
-                AiTargetCandidate chosen = pool[_rng.Next(pool.Count)];
+                double[] weights = null;
+                AiTargetCandidate chosen;
+                if (rules.Melee != null && pool.Count > 1 &&
+                    (rules.MaxTargetDistance == 0f || pool[0].Distance <= rules.MaxTargetDistance))
+                {
+                    weights = new double[pool.Count];
+                    for (int i = 0; i < pool.Count; i++)
+                        weights[i] = MeleeTargeting.GetWeight(_context.GameApi, pool[i], rules.Melee);
+                    chosen = pool[MeleeTargeting.Roll(weights, _rng.NextDouble())];
+                }
+                else
+                {
+                    chosen = pool[_rng.Next(pool.Count)];
+                }
                 ai.SetPrimaryTarget(eval.AiProps, chosen.TargetAmc);
                 __result = ai.GetSelectTargetSuccessNode(__instance);
 
@@ -291,10 +305,12 @@ namespace RandomEnemyTargeting
                         if (i > 0) sb.Append(", ");
                         sb.AppendFormat(
                             CultureInfo.InvariantCulture,
-                            "{0} (d={1:0.0}{2})",
+                            "{0} (d={1:0.0}{2}",
                             pool[i].TargetName,
                             pool[i].Distance,
                             pool[i].IsVisible ? ", LoS" : "");
+                        if (weights != null) sb.AppendFormat(CultureInfo.InvariantCulture, ", w={0:0.##}", weights[i]);
+                        sb.Append(')');
                     }
                     string attackerLabel = eval.AttackerName + " [" + archetype + "]";
                     string logMsg = string.Format(
@@ -379,6 +395,16 @@ namespace RandomEnemyTargeting
                 }
                 if (inRangePool.Count > 0)
                 {
+                    pool = inRangePool;
+                }
+                else if (rules.Melee != null)
+                {
+                    // Keep equidistant nearest targets so clearing and selection agree.
+                    double nearest = double.MaxValue;
+                    for (int i = 0; i < pool.Count; i++)
+                        nearest = Math.Min(nearest, pool[i].Distance);
+                    for (int i = 0; i < pool.Count; i++)
+                        if (pool[i].Distance == nearest) inRangePool.Add(pool[i]);
                     pool = inRangePool;
                 }
             }

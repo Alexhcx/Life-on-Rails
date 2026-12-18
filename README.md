@@ -290,7 +290,11 @@ Configuration file (auto-generated at `UnderrailMods/Modules/RandomEnemyTargetin
   "MaxTargetDistance": 0,
   "RespectScriptedTargets": true,
   "DebugLogTargetChoices": false,
-  "Melee": {},
+  "Melee": {
+    "MaxTargetDistance": 5,
+    "MissingHealthWeight": 2,
+    "VulnerableWeight": 1
+  },
   "Ranged": {},
   "Psi": {}
 }
@@ -314,9 +318,20 @@ The module checks the attacker's current abilities and active weapon when applyi
 | `Melee` | Uses a close-combat weapon, unarmed strike or natural melee attack (e.g. a rathound's bite). |
 | `Ranged` | Uses a ranged weapon or natural ranged attack (e.g. a crossbow, turret gun or burrower's spine shooter). |
 
-Each profile can override `PreferVisibleTargets`, `MaxTargetDistance`, `ReevaluateEachTurn` and `ReevaluateChancePercent`. Omitted values inherit the global settings. Empty profiles preserve existing settings, including on upgrades. If the attacker cannot be classified, the module uses the global settings and logs the archetype as `Unknown` when debugging is enabled.
+Each profile can override `PreferVisibleTargets`, `MaxTargetDistance`, `ReevaluateEachTurn` and `ReevaluateChancePercent`. Omitted settings inherit the global values, with the melee radius exception below. `OnlyHostileToPlayer`, `RespectScriptedTargets` and `DebugLogTargetChoices` apply globally. Unclassified attackers use the global settings and appear as `Unknown` in debug logs.
 
-For example, replacing `"Melee": {}` with `"Melee": { "MaxTargetDistance": 2, "ReevaluateChancePercent": 25 }` gives melee attackers a preference for targets within two tiles and a 25% re-evaluation chance. Other profiles stay unchanged. `OnlyHostileToPlayer`, `RespectScriptedTargets` and `DebugLogTargetChoices` apply globally.
+#### Melee distance and vulnerability
+
+After the normal priority and visibility filters, melee attackers choose among targets **within five tiles**, including the boundary. Distance uses the game's straight-line measurement, so obstacles can make the walking route longer. If everyone is outside the radius, the nearest target wins, with a random tie-break. A sole target stays eligible at any distance.
+
+When multiple targets are in range, each starts with weight `1`. Visible targets get two possible bonuses:
+
+- `MissingHealthWeight` (default `2`) times the fraction of maximum HP missing.
+- `VulnerableWeight` (default `1`) once for **Stunned**, **Incapacitated**, **Trapped** or **Off-balance**, even if several apply.
+
+For example, at full HP a healthy target has weight `1`. A stunned target at half HP has weight `3`. With only these two targets in range, their chances are 25% and 75%. Debug logs show each weight as `w` during weighted rolls.
+
+On upgrade, an existing melee radius or positive global distance is preserved. Otherwise the module sets `Melee.MaxTargetDistance` to `5`. An explicit `0` in the melee profile removes the radius limit. Set both weights to `0` for uniform selection within the radius. Ranged and psi attackers keep their existing rules.
 
 ---
 

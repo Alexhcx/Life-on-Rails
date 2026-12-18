@@ -549,7 +549,7 @@ namespace UnderrailModFramework
                 object targetEfk = _gameApi.GetCharacterFromAspect(targetAmc);
                 if (targetEfk == null) continue;
 
-                // Must be alive and not passive/incapacitated
+                // Passive is a separate flag from temporary combat effects such as Incapacitated.
                 if (_gameApi.IsCharacterDead(targetEfk)) continue;
                 if (_gameApi.IsCharacterPassive(targetEfk)) continue;
 

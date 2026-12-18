@@ -5,7 +5,7 @@ using UnderrailModFramework;
 namespace RandomEnemyTargeting
 {
     [DataContract]
-    public sealed class ArchetypeOverrides
+    public class ArchetypeOverrides
     {
         // A missing value inherits the global setting. Explicit false and zero are valid overrides.
         [DataMember(Order = 1, EmitDefaultValue = false)] public bool? PreferVisibleTargets { get; set; }
@@ -13,11 +13,36 @@ namespace RandomEnemyTargeting
         [DataMember(Order = 3, EmitDefaultValue = false)] public int? ReevaluateChancePercent { get; set; }
         [DataMember(Order = 4, EmitDefaultValue = false)] public float? MaxTargetDistance { get; set; }
 
-        internal void Clamp()
+        internal virtual void Clamp()
         {
             if (ReevaluateChancePercent.HasValue)
                 ReevaluateChancePercent = Math.Max(0, Math.Min(100, ReevaluateChancePercent.Value));
             if (MaxTargetDistance < 0f) MaxTargetDistance = 0f;
+        }
+    }
+
+    [DataContract]
+    public sealed class MeleeOverrides : ArchetypeOverrides
+    {
+        [DataMember(Order = 5)] public float MissingHealthWeight { get; set; }
+        [DataMember(Order = 6)] public float VulnerableWeight { get; set; }
+
+        public MeleeOverrides() { SetDefaults(); }
+
+        [OnDeserializing]
+        private void OnDeserializing(StreamingContext context) { SetDefaults(); }
+
+        private void SetDefaults()
+        {
+            MissingHealthWeight = 2f;
+            VulnerableWeight = 1f;
+        }
+
+        internal override void Clamp()
+        {
+            base.Clamp();
+            if (!(MissingHealthWeight >= 0f) || float.IsInfinity(MissingHealthWeight)) MissingHealthWeight = 0f;
+            if (!(VulnerableWeight >= 0f) || float.IsInfinity(VulnerableWeight)) VulnerableWeight = 0f;
         }
     }
 
@@ -27,6 +52,7 @@ namespace RandomEnemyTargeting
         public bool ReevaluateEachTurn;
         public int ReevaluateChancePercent;
         public float MaxTargetDistance;
+        public MeleeOverrides Melee;
     }
 
     [DataContract]
@@ -62,7 +88,7 @@ namespace RandomEnemyTargeting
         /// <summary>
         /// Percentage chance (0 to 100, default 75) on turns 2+ that an enemy re-rolls its target
         /// at the start of its turn when ReevaluateEachTurn is true.
-        /// At 100, the enemy picks uniformly at random among all eligible targets every turn.
+        /// At 100, the enemy requests a new selection every turn.
         /// </summary>
         [DataMember(Order = 4)]
         public int ReevaluateChancePercent { get; set; }
@@ -88,7 +114,7 @@ namespace RandomEnemyTargeting
         [DataMember(Order = 7)]
         public bool DebugLogTargetChoices { get; set; }
 
-        [DataMember(Order = 8)] public ArchetypeOverrides Melee { get; set; }
+        [DataMember(Order = 8)] public MeleeOverrides Melee { get; set; }
         [DataMember(Order = 9)] public ArchetypeOverrides Ranged { get; set; }
         [DataMember(Order = 10)] public ArchetypeOverrides Psi { get; set; }
 
@@ -112,7 +138,7 @@ namespace RandomEnemyTargeting
             MaxTargetDistance = 0.0f;
             RespectScriptedTargets = true;
             DebugLogTargetChoices = false;
-            Melee = new ArchetypeOverrides();
+            Melee = new MeleeOverrides();
             Ranged = new ArchetypeOverrides();
             Psi = new ArchetypeOverrides();
         }
@@ -122,12 +148,15 @@ namespace RandomEnemyTargeting
             if (ReevaluateChancePercent < 0) ReevaluateChancePercent = 0;
             if (ReevaluateChancePercent > 100) ReevaluateChancePercent = 100;
             if (MaxTargetDistance < 0f) MaxTargetDistance = 0f;
-            if (Melee == null) Melee = new ArchetypeOverrides();
+            if (Melee == null) Melee = new MeleeOverrides();
             if (Ranged == null) Ranged = new ArchetypeOverrides();
             if (Psi == null) Psi = new ArchetypeOverrides();
             Melee.Clamp();
             Ranged.Clamp();
             Psi.Clamp();
+            // Keep custom radii from older configs. An explicit melee zero means unlimited.
+            if (!Melee.MaxTargetDistance.HasValue && MaxTargetDistance == 0f)
+                Melee.MaxTargetDistance = 5f;
         }
 
         internal TargetingRules GetRules(AiCombatArchetype archetype)
@@ -145,7 +174,8 @@ namespace RandomEnemyTargeting
                 PreferVisibleTargets = profile.PreferVisibleTargets ?? PreferVisibleTargets,
                 ReevaluateEachTurn = profile.ReevaluateEachTurn ?? ReevaluateEachTurn,
                 ReevaluateChancePercent = profile.ReevaluateChancePercent ?? ReevaluateChancePercent,
-                MaxTargetDistance = profile.MaxTargetDistance ?? MaxTargetDistance
+                MaxTargetDistance = profile.MaxTargetDistance ?? MaxTargetDistance,
+                Melee = profile as MeleeOverrides
             };
         }
 
