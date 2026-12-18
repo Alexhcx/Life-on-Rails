@@ -12,7 +12,7 @@ namespace GunslingerAlly
         private const string CompanionId = "gunslingerAlly";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Gunslinger Ally"; } }
-        public string Version { get { return "1.2.0"; } }
+        public string Version { get { return "1.3.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -177,6 +177,13 @@ namespace GunslingerAlly
                 context.Harmony.Patch(
                     api.RecalcHealthMethod,
                     prefix: new HarmonyMethod(moduleType, "OnRecalcHealthPrefix"));
+            }
+
+            if (_config.CarryWeightReduction > 0)
+            {
+                context.Harmony.Patch(
+                    hc.RecalcCarryWeightMethod,
+                    postfix: new HarmonyMethod(moduleType, "OnRecalcCarryWeightPostfix"));
             }
 
             // Combat start/end, retreat hotkey, vehicles
@@ -1269,6 +1276,13 @@ namespace GunslingerAlly
                 }
             }
             catch { }
+        }
+
+        // efk::k() rebuilds a6 from Strength before gear bonuses and the native encumbrance check.
+        private static void OnRecalcCarryWeightPostfix(object __instance, ref int ___a6)
+        {
+            if (_config == null || !ReferenceEquals(__instance, _lastSpawnedEfk)) return;
+            ___a6 = Math.Max(1, ___a6 - _config.CarryWeightReduction);
         }
 
         private static bool OnRecalcHealthPrefix(object __instance)
