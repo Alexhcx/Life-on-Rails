@@ -12,7 +12,7 @@ namespace GunslingerAlly
         private const string CompanionId = "gunslingerAlly";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Gunslinger Ally"; } }
-        public string Version { get { return "1.4.0"; } }
+        public string Version { get { return "1.4.1"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -64,7 +64,8 @@ namespace GunslingerAlly
         private static object _lastSpawnedEfk;
         private static Guid _lastSpawnedCharGuid;
         private static int _lastSyncedPlayerLevel = -1;
-        private static bool? _lastSyncedPlayerStealth;
+        private static bool _playerWasStealthed;
+        private static bool _aiUpdateErrorLogged;
         private static bool _retreatActive;
         private static bool _retreatMoveIssuedThisTurn;
         private static bool _inDoctorConversation;
@@ -307,7 +308,8 @@ namespace GunslingerAlly
             _lastSpawnedCharGuid = Guid.Empty;
             _blueprintBaseline = null;
             _lastSyncedPlayerLevel = -1;
-            _lastSyncedPlayerStealth = null;
+            _playerWasStealthed = false;
+            _aiUpdateErrorLogged = false;
             _retreatActive = false;
             _retreatMoveIssuedThisTurn = false;
             _inDoctorConversation = false;
@@ -324,7 +326,11 @@ namespace GunslingerAlly
         private static bool IsRecruited(UnderrailCompanionApi api) { return api.GetGlobalBool(KeyRecruited, false); }
         private static void SetRecruited(UnderrailCompanionApi api, bool val) { api.SetGlobalBool(KeyRecruited, val); }
         private static bool IsFollowing(UnderrailCompanionApi api) { return api.GetGlobalBool(KeyFollowing, false); }
-        private static void SetFollowing(UnderrailCompanionApi api, bool val) { api.SetGlobalBool(KeyFollowing, val); }
+        private static void SetFollowing(UnderrailCompanionApi api, bool val)
+        {
+            api.SetGlobalBool(KeyFollowing, val);
+            _playerWasStealthed = false;
+        }
         private static bool IsPassive(UnderrailCompanionApi api) { return api.GetGlobalBool(KeyPassive, false); }
         private static void SetPassive(UnderrailCompanionApi api, bool val) { api.SetGlobalBool(KeyPassive, val); }
         private static bool IsDowned(UnderrailCompanionApi api) { return api.GetGlobalBool(KeyDowned, false); }
@@ -568,7 +574,6 @@ namespace GunslingerAlly
                 hc.CloseCompanionEquipmentWindow();
                 _retreatActive = false;
                 _retreatMoveIssuedThisTurn = false;
-                _lastSyncedPlayerStealth = null;
 
                 object current = FindCompanionInCurrentZone(api);
                 if (current != null)
@@ -626,7 +631,7 @@ namespace GunslingerAlly
                 _context.GameApi.HumanCompanion.CloseCompanionEquipmentWindow();
                 _activeEntity = null;
                 _lastSyncedPlayerLevel = -1;
-                _lastSyncedPlayerStealth = null;
+                _playerWasStealthed = false;
                 _retreatActive = false;
                 _retreatMoveIssuedThisTurn = false;
                 HandleZoneReady("LoadGame");
@@ -642,7 +647,7 @@ namespace GunslingerAlly
             try
             {
                 if (_context == null || _config == null) return;
-                _lastSyncedPlayerStealth = null;
+                _playerWasStealthed = false;
                 _retreatActive = false;
                 _retreatMoveIssuedThisTurn = false;
                 HandleZoneReady("ZoneEnter");
@@ -1360,25 +1365,23 @@ namespace GunslingerAlly
                     && api.HasStealthApi && !gameApi.IsInCombat() && !api.IsCharacterInCombat(efk))
                 {
                     bool playerStealthed = api.IsPlayerInStealth();
-                    if (!_lastSyncedPlayerStealth.HasValue || _lastSyncedPlayerStealth.Value != playerStealthed)
+                    // A failed or interrupted action must not suppress the next synchronization attempt.
+                    bool entering = playerStealthed && !_playerWasStealthed;
+                    _playerWasStealthed = playerStealthed;
+                    if (api.IsCharacterInStealth(efk) != playerStealthed)
                     {
-                        bool compStealth = api.IsCharacterInStealth(efk);
-                        if (compStealth == playerStealthed)
-                        {
-                            _lastSyncedPlayerStealth = playerStealthed;
-                        }
-                        else if (api.TrySetCharacterStealth(entity, amc, efk, playerStealthed))
-                        {
-                            _lastSyncedPlayerStealth = playerStealthed;
-                        }
-                        else if (playerStealthed)
-                        {
-                            _lastSyncedPlayerStealth = true;
-                        }
+                        api.TrySetCharacterStealth(entity, amc, efk, playerStealthed, entering);
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                if (_context != null && !_aiUpdateErrorLogged)
+                {
+                    _aiUpdateErrorLogged = true;
+                    _context.Logger.Error("Failed to synchronize companion level or stealth.", ex);
+                }
+            }
         }
 
         // efk::k() rebuilds a6 from Strength before gear bonuses and the native encumbrance check.
@@ -2096,7 +2099,6 @@ namespace GunslingerAlly
             api.NotifyCompanionActivated(CompanionId, _config.CompanionName);
 
             SetRecruited(api, true);
-            _lastSyncedPlayerStealth = null;
             SetFollowing(api, true);
             SetPassive(api, false);
             SetDowned(api, false);

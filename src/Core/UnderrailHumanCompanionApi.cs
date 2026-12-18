@@ -138,6 +138,7 @@ namespace UnderrailModFramework
         private MethodInfo _euzAddChildMethod;         // euz::aox(euz)
         private MethodInfo _euzRemoveChildMethod;      // euz::g(euz)
         private MethodInfo _euzGetParentMethod;        // euz::ag() -> euz
+        private MethodInfo _euzIsActiveMethod;         // euz::au() -> bool
         private MethodInfo _euzSetPosMethod;           // euz::g(Point)
         private MethodInfo _euzGetSizeMethod;          // euz::a3() -> esj
         private MethodInfo _euzSetTitleMethod;         // euz::g(string)
@@ -150,7 +151,20 @@ namespace UnderrailModFramework
         private object _activeCompanionWindow;
         private object _activeCompanionWindowOwnerEfk;
 
-        public object ActiveCompanionWindow { get { return _activeCompanionWindow; } }
+        public object ActiveCompanionWindow
+        {
+            get
+            {
+                // Closing the companion window directly bypasses the player inventory close hook.
+                if (_activeCompanionWindow != null && _euzIsActiveMethod != null &&
+                    !(bool)_euzIsActiveMethod.Invoke(_activeCompanionWindow, null))
+                {
+                    _activeCompanionWindow = null;
+                    _activeCompanionWindowOwnerEfk = null;
+                }
+                return _activeCompanionWindow;
+            }
+        }
         public object ActiveCompanionWindowOwnerEfk { get { return _activeCompanionWindowOwnerEfk; } }
 
         public UnderrailHumanCompanionApi(UnderrailGameApi gameApi, Assembly gameAssembly, ModLogger logger)
@@ -388,6 +402,7 @@ namespace UnderrailModFramework
                 _euzAddChildMethod = euzType.GetMethod("aox", anyFlat, null, new[] { euzType }, null);
                 _euzRemoveChildMethod = euzType.GetMethod("g", anyFlat, null, new[] { euzType }, null);
                 _euzGetParentMethod = euzType.GetMethod("ag", anyFlat, null, Type.EmptyTypes, null);
+                _euzIsActiveMethod = euzType.GetMethod("au", anyFlat, null, Type.EmptyTypes, null);
                 _euzGetSizeMethod = euzType.GetMethod("a3", anyFlat, null, Type.EmptyTypes, null);
                 _euzSetTitleMethod = euzType.GetMethod("g", anyFlat, null, new[] { typeof(string) }, null);
                 _euzGetTagMethod = euzType.GetMethod("bk", anyFlat, null, Type.EmptyTypes, null);
