@@ -36,6 +36,7 @@ namespace UnderrailModFramework
         public object AttackerEfk { get; set; }
         public object AiAspect { get; set; }
         public object AiProps { get; set; }
+        internal object TacticProps { get; set; }
         public Guid AttackerGuid { get; set; }
         public string AttackerName { get; set; }
         public bool HasFixedEnemy { get; set; }
@@ -53,7 +54,7 @@ namespace UnderrailModFramework
     /// Centralized reflection bridge for Underrail's turn-based AI target selection and turn-start lifecycle.
     /// Isolates obfuscated AI classes (bq1, cf4, bm6, e1k, bzv, blk, abg) from modules.
     /// </summary>
-    public sealed class UnderrailAiApi
+    public sealed partial class UnderrailAiApi
     {
         public bool IsInitialized { get; private set; }
 
@@ -279,6 +280,7 @@ namespace UnderrailModFramework
                 Req("aw1::b(b0b, b0b)", _distanceMethod);
 
                 ResolveArchetypeMethods(efkType, Any);
+                ResolveRangedMethods();
                 IsInitialized = true;
                 _logger.Info("UnderrailAiApi initialized successfully.");
             }
@@ -496,6 +498,7 @@ namespace UnderrailModFramework
                 AttackerEfk = attackerEfk,
                 AiAspect = bm6,
                 AiProps = bm6Props,
+                TacticProps = tacticProps,
                 AttackerGuid = GetEntityGuid(attackerEntity),
                 AttackerName = _gameApi.GetCharacterName(attackerEfk)
             };

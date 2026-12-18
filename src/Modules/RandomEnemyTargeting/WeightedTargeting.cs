@@ -4,7 +4,7 @@ using UnderrailModFramework;
 
 namespace RandomEnemyTargeting
 {
-    internal static class MeleeTargeting
+    internal static class WeightedTargeting
     {
         // Internal effect IDs; both kinds of trap display as "Trapped".
         private static readonly HashSet<string> VulnerableEffects = new HashSet<string>(StringComparer.Ordinal)
@@ -12,7 +12,7 @@ namespace RandomEnemyTargeting
             "trapped", "hopperTrapped", "offBalance"
         };
 
-        public static double GetWeight(UnderrailGameApi game, AiTargetCandidate candidate, MeleeOverrides rules)
+        public static double GetWeight(UnderrailGameApi game, AiTargetCandidate candidate, WeightedOverrides rules)
         {
             // Perception memory can contain targets the attacker can no longer see.
             if (!candidate.IsVisible || game.Companion == null || !game.Companion.IsInitialized) return 1d;
@@ -35,6 +35,23 @@ namespace RandomEnemyTargeting
                 weight += rules.VulnerableWeight;
 
             return weight;
+        }
+
+        public static void ApplyHitChances(double[] weights, double?[] chances)
+        {
+            // Unseen targets and unavailable previews get no accuracy advantage or penalty.
+            double sum = 0d;
+            int known = 0;
+            foreach (double? chance in chances)
+            {
+                if (!chance.HasValue) continue;
+                sum += chance.Value;
+                known++;
+            }
+            // If nobody is in range, let the AI pick a target to approach.
+            if (sum <= 0d) return;
+            for (int i = 0; i < weights.Length; i++)
+                weights[i] *= chances[i] ?? (sum / known);
         }
 
         public static int Roll(double[] weights, double randomFraction)

@@ -1818,6 +1818,11 @@ namespace UnderrailModFramework
             object tile = _audGetTileAtMethod.Invoke(area, new object[] { (int)x, (int)y });
             if (tile == null) return false;
 
+            return TryIssueCombatMove(ale, tile);
+        }
+
+        internal bool TryIssueCombatMove(object ale, object tile)
+        {
             object moveAction = _aleMoveToTileMethod.Invoke(ale, new object[] { tile, 0.0, 1, 0, true });
             return moveAction != null;
         }
