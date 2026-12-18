@@ -12,7 +12,7 @@ namespace GunslingerAlly
         private const string CompanionId = "gunslingerAlly";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Gunslinger Ally"; } }
-        public string Version { get { return "1.4.1"; } }
+        public string Version { get { return "1.5.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -1977,6 +1977,10 @@ namespace GunslingerAlly
                 {
                     HandleSetFollowing(api, hc, false);
                 }
+                else if (tag == GunslingerAllyDialogBuilder.TagSwitchPlaces)
+                {
+                    HandleSwitchPlaces(gameApi, api);
+                }
                 else if (tag == GunslingerAllyDialogBuilder.TagPassive)
                 {
                     HandleSetPassive(gameApi, api, true);
@@ -2129,6 +2133,25 @@ namespace GunslingerAlly
             }
         }
 
+        private static void HandleSwitchPlaces(UnderrailGameApi gameApi, UnderrailCompanionApi api)
+        {
+            if (!IsRecruited(api) || IsDowned(api)) return;
+            object companion = FindCompanionInCurrentZone(api);
+            if (!api.TrySwitchPlacesWithPlayer(gameApi, companion))
+            {
+                PostLog("You can't switch places with " + _config.CompanionName + " right now.", 240, 210, 120);
+                return;
+            }
+            if (!IsFollowing(api)) SaveWaitPosition(api, companion);
+        }
+
+        private static void SaveWaitPosition(UnderrailCompanionApi api, object companion)
+        {
+            float x, y, z;
+            api.ReadVector3(api.GetEntityPosition(companion), out x, out y, out z);
+            SaveWaitLocation(api, api.GetCurrentZoneName(), api.GetEntityName(api.GetEntityArea(companion)), x, y, z);
+        }
+
         private static void HandleSetFollowing(UnderrailCompanionApi api, UnderrailHumanCompanionApi hc, bool follow)
         {
             if (follow)
@@ -2140,15 +2163,7 @@ namespace GunslingerAlly
             {
                 api.ClearActiveCompanionIf(CompanionId);
                 object comp = FindCompanionInCurrentZone(api);
-                if (comp != null)
-                {
-                    string z = api.GetCurrentZoneName();
-                    object area = api.GetEntityArea(comp);
-                    string a = area != null ? api.GetEntityName(area) : string.Empty;
-                    float x, y, zPos;
-                    api.ReadVector3(api.GetEntityPosition(comp), out x, out y, out zPos);
-                    SaveWaitLocation(api, z, a, x, y, zPos);
-                }
+                if (comp != null) SaveWaitPosition(api, comp);
             }
 
             SetFollowing(api, follow);

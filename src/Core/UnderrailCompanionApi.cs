@@ -70,6 +70,7 @@ namespace UnderrailModFramework
     public sealed class UnderrailCompanionApi
     {
         public bool IsInitialized { get; private set; }
+        public bool HasSwitchPlaces { get { return _switchPlacesMethod != null; } }
 
         // Harmony hook target methods
         public MethodInfo ZoneEnterMethod { get; private set; }            // d6f::ars()
@@ -155,6 +156,7 @@ namespace UnderrailModFramework
         private MethodInfo _entitySetNameMethod;       // cae::q(string)
         private MethodInfo _entityGetPosMethod;        // b0b::acr() -> Vector3
         private MethodInfo _entitySetPosMethod;        // b0b::acs(Vector3)
+        private MethodInfo _switchPlacesMethod;        // bw4::m(c5x, c5x, Dictionary<string,object>)
         private MethodInfo _entityGetAreaMethod;       // b0b::ag() -> aud
         private MethodInfo _entitySetAspectJ7Method;   // b0b::SetAspect<j7>(j7)
         private MethodInfo _entitySetAspectC0sMethod;  // b0b::SetAspect<c0s>(c0s)
@@ -521,6 +523,14 @@ namespace UnderrailModFramework
                 _vec3Ctor = _vector3Type.GetConstructor(new[] { typeof(float), typeof(float), typeof(float) });
                 _entitySetPosMethod = _b0bType.GetMethod("acs", Any, null, new[] { _vector3Type }, null);
                 _entityGetAreaMethod = _b0bType.GetMethod("ag", Any, null, Type.EmptyTypes, null);
+
+                Type gunslingerScripts = _gameAsm.GetType("bw4", false);
+                if (gunslingerScripts != null)
+                {
+                    _switchPlacesMethod = gunslingerScripts.GetMethod("m", Any, null,
+                        new[] { _c5xType, _c5xType, typeof(Dictionary<string, object>) }, null);
+                }
+                if (!HasSwitchPlaces) _logger.Warn("Native Switch Places action unavailable; hiding the dialogue option.");
 
                 MethodInfo setAspectGen = null;
                 MethodInfo getAspectGen = null;
@@ -2072,6 +2082,25 @@ namespace UnderrailModFramework
             {
                 return desiredPos;
             }
+        }
+
+        public bool TrySwitchPlacesWithPlayer(UnderrailGameApi gameApi, object companion)
+        {
+            if (!HasSwitchPlaces || gameApi.IsInCombat() || IsPlayerInVehicle()) return false;
+            object player = GetPlayerEntity();
+            if (!_c5xType.IsInstanceOfType(player) || !_c5xType.IsInstanceOfType(companion) ||
+                ReferenceEquals(player, companion)) return false;
+
+            object area = GetEntityArea(player);
+            if (area == null || !ReferenceEquals(area, GetEntityArea(companion))) return false;
+            object character = gameApi.GetCharacterFromAspect(GetAmcAspect(companion));
+            if (character == null || gameApi.IsCharacterDead(character) || IsCharacterInCombat(character) ||
+                IsCharacterIncapacitated(character) || IsCharacterInVehicle(character)) return false;
+
+            // Heavy Duty's XPHWGJSP exchanges both occupied tiles and refreshes both entities.
+            object script = Activator.CreateInstance(_switchPlacesMethod.DeclaringType);
+            _switchPlacesMethod.Invoke(script, new object[] { player, companion, null });
+            return true;
         }
 
         // Move a live character, cancelling queued movement and resolving the nearest free tile.

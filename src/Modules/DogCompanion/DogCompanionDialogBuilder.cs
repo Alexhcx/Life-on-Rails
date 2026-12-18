@@ -13,6 +13,7 @@ namespace DogCompanion
         public const string TagRecruit = "mod_dog_recruit";
         public const string TagFollow = "mod_dog_follow";
         public const string TagWait = "mod_dog_wait";
+        public const string TagSwitchPlaces = "mod_dog_switch_places";
         public const string TagPassive = "mod_dog_passive";
         public const string TagAggressive = "mod_dog_aggressive";
         public const string TagPet = "mod_dog_pet";
@@ -111,6 +112,11 @@ namespace DogCompanion
                     ? string.Format(System.Globalization.CultureInfo.InvariantCulture, "Open your pack ({0:0.0}/{1:0.0} wt).", packCurrentWeight, packMaxWeight)
                     : string.Format(System.Globalization.CultureInfo.InvariantCulture, "Open your pack ({0:0.0} wt).", packCurrentWeight);
                 api.AddResponseChoice(recruitedRoot, packChoiceText, TagOpenPack, null);
+            }
+
+            if (api.HasSwitchPlaces)
+            {
+                api.AddResponseChoice(recruitedRoot, "Switch places with me.", TagSwitchPlaces, null);
             }
 
             if (following)
