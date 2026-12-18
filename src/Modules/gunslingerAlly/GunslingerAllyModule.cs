@@ -12,7 +12,7 @@ namespace GunslingerAlly
         private const string CompanionId = "gunslingerAlly";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Gunslinger Ally"; } }
-        public string Version { get { return "1.6.0"; } }
+        public string Version { get { return "1.7.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -100,7 +100,10 @@ namespace GunslingerAlly
             UnderrailHumanCompanionApi hc = gameApi.HumanCompanion;
             _portraitId = hc.ResolvePortraitId(context.GameDirectory, _config.Portrait, _config.IsFemale());
 
-            api.RegisterCompanionController(Id, OnDismissedForAnotherCompanion);
+            api.RegisterCompanionController(Id, OnDismissedForAnotherCompanion, delegate
+            {
+                return IsRecruited(api) && IsFollowing(api) && !IsDowned(api) ? _activeEntity : null;
+            });
             Type moduleType = typeof(GunslingerAllyModule);
 
             // Zone / Load / Save lifecycle

@@ -7,6 +7,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 - `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailHumanCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
+- `src/Modules/CompanionHud/` -> A smaller native portrait, resource bars and status effects below the player HUD for the current follower.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
 - `src/Modules/gunslingerAlly/` -> Vance, a recruitable **Gunslinger** with live visual equipment swapping, native side-by-side Paperdoll & Inventory UI, archetype gear restrictions, level-gated feats, real ammo/consumables, and single-active-companion swapping with `DogCompanion`.
 - `src/Modules/KillXpThreshold/` -> Configurable minimum player damage percentage (default `25%`) required to earn Classic kill XP when any NPC or companion kills an enemy.
@@ -53,7 +54,7 @@ When `UnderrailModLoader.exe` detects a BepInEx installation (`BepInEx.NET.Frame
 - Shares BepInEx's single `0Harmony.dll` (HarmonyX) instance across both BepInEx plugins and all `UnderrailMods` modules (preventing dual-Harmony detour conflicts).
 - Allocates the BepInEx console window when `[Logging.Console] Enabled = true` in `BepInEx/config/BepInEx.cfg`.
 - Chains into BepInEx's preloader and plugin chainloader so `FlippySwitchy` and other BepInEx plugins initialize normally.
-- Loads all enabled `UnderrailMods` modules (`AlliesFriendlyFire`, `DogCompanion`, `gunslingerAlly`, `KillXpThreshold`, `RandomEnemyTargeting`) onto the same `underrail.exe` assembly right before the game starts.
+- Loads all enabled `UnderrailMods` modules (`AlliesFriendlyFire`, `CompanionHud`, `DogCompanion`, `gunslingerAlly`, `KillXpThreshold`, `RandomEnemyTargeting`) onto the same `underrail.exe` assembly right before the game starts.
 
 > To disable BepInEx without deleting its files, set `"EnableBepInEx": false` in `UnderrailMods/modules.json` (or pass `--no-bepinex` to `UnderrailModLoader.exe`).
 
@@ -70,6 +71,11 @@ On first launch, the loader creates `UnderrailMods/modules.json`:
   "Modules": [
     {
       "Id": "AlliesFriendlyFire",
+      "Enabled": true,
+      "LoadOrder": 100
+    },
+    {
+      "Id": "CompanionHud",
       "Enabled": true,
       "LoadOrder": 100
     },
@@ -420,6 +426,27 @@ Configuration file (auto-generated at `UnderrailMods/Modules/gunslingerAlly/conf
 - **`StarterWeaponPath` / `StarterArmorPath` / `StarterInventoryItems`**: Initial gear and supplies. `Crafted\Hawker5mm` uses the game's pistol recipe with a quality 1 frame and barrel. `Crafted\RathoundLeatherArmor` uses quality 20 leather. Other paths refer to regular game items. For the Hawker, the `Ammo\Caliber_5_Std` count includes the rounds loaded at spawn.
 - **`DropGearOnDeath`** *(default `false`)*: When `false`, the companion's equipped gear and inventory are preserved safely for doctor revival (and vanilla blueprint drops are always suppressed). When `true`, their personal gear and inventory drop onto their corpse to be recovered.
 - **`MatchPlayerStealth` / `HealOnZoneTransition` / `ShowCombatLogMessages` / `DoctorHealDialogLine` / `RetreatHotkey` / `RetreatPlayerBark`**: Same survival and convenience controls as `DogCompanion`.
+
+---
+
+### 6. `CompanionHud`
+
+Shows the active follower directly below the player's portrait. The panel uses the game's own portrait, health, shield and psi bars, status effects, equipment warnings and hover tooltips as applicable to the character. Vance uses his configured `Portrait`; Rex uses his dog portrait. Level advancement stays automatic for companions.
+
+- Select an action, then click the portrait to target the companion. Normal targeting rules still apply. Double-click the portrait to center the camera on the companion.
+- The panel follows the game's HUD visibility and switches automatically between Vance and Rex. It hides while the companion is waiting, downed, absent from the player's area or traveling by vehicle.
+- Requires an enabled companion module. Disable `CompanionHud` in `modules.json` to hide this panel independently of the companions.
+
+Configuration file (auto-generated at `UnderrailMods/Modules/CompanionHud/config.json`):
+
+```json
+{
+  "Scale": 0.75,
+  "Gap": 8
+}
+```
+
+`Scale` controls the portrait and bar width relative to the player's portrait (`0.6`–`0.9`). `Gap` adds `0`–`60` pixels below the player's visible controls. Restart the game after editing these settings.
 
 ---
 

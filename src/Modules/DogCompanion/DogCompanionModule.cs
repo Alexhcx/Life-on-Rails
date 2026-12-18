@@ -11,7 +11,7 @@ namespace DogCompanion
         private const string CompanionId = "DogCompanion";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.10.0"; } }
+        public string Version { get { return "1.11.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -267,7 +267,11 @@ namespace DogCompanion
                     postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnGenerateDeathLootPostfix"));
             }
 
-            comp.RegisterCompanionController(Id, OnDismissedForAnotherCompanion);
+            comp.RegisterCompanionController(Id, OnDismissedForAnotherCompanion, delegate
+            {
+                if (!_dogFollowing || comp.GetGlobalBool(KeyDowned)) return null;
+                return comp.GetEntityFromAi(_activeDogAi);
+            });
 
             context.Logger.Info(string.Format(
                 "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}, BaseLevel={4}, BaseHealth={5}, MatchPlayerStealth={6}, PanicMode={7} (<={8}% HP, {9}t), RetreatHotkey='{10}', Pack={11} (MaxWeight={12:0.0})",
