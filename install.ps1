@@ -9,6 +9,7 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $distDir = Join-Path $root "dist"
 
 if (-not (Test-Path (Join-Path $distDir "UnderrailModLoader.exe")) -or
+    -not (Test-Path (Join-Path $distDir "UnderrailMods\Modules\advancedTatics\advancedTatics.dll")) -or
     -not (Test-Path (Join-Path $distDir "UnderrailMods\Modules\CompanionHud\CompanionHud.dll")) -or
     -not (Test-Path (Join-Path $distDir "UnderrailMods\Modules\gunslingerAlly\gunslingerAlly.dll"))) {
     Write-Host "dist\ has not been built yet. Running build.ps1..."
