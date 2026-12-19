@@ -8,9 +8,9 @@ namespace AdvancedTatics
     {
         public string Id { get { return "advancedTatics"; } }
         public string Name { get { return "Advanced Tactics"; } }
-        public string Version { get { return "1.0.0"; } }
+        public string Version { get { return "1.1.0"; } }
         public string Author { get { return "CustomMod"; } }
-        public string Description { get { return "Grants hostile soldiers level-based combat actions and teaches them Rapid Fire."; } }
+        public string Description { get { return "Grants hostile soldiers level-based combat actions and prioritizes shots against melee threats."; } }
 
         private static SoldierApi _api;
         private static TacticsConfig _config;
@@ -26,6 +26,7 @@ namespace AdvancedTatics
             internal object Tactic;
             private bool _evaluated;
             private SoldierApi.Plan _plan;
+            internal SoldierApi.Shot? SelectedShot;
 
             internal SoldierApi.Plan GetPlan()
             {
@@ -97,22 +98,22 @@ namespace AdvancedTatics
         {
             try
             {
-                if (_api != null) _api.InsertRapidFire(__instance, ChooseRapidFire);
+                if (_api != null) _api.InstallShotPriority(__instance, ChooseShot);
             }
             catch (Exception ex) { Warn(ex); }
         }
 
-        private static bool ChooseRapidFire(object tactic, object rapid)
+        private static SoldierApi.Shot ChooseShot(object tactic, object rapid)
         {
-            if (_api == null || _decision == null || _decision.Tactic != tactic) return false;
+            if (_api == null || _decision == null || _decision.Tactic != tactic) return SoldierApi.Shot.Vanilla;
+            if (_decision.SelectedShot.HasValue) return _decision.SelectedShot.Value;
+            _decision.SelectedShot = SoldierApi.Shot.Vanilla;
             try
             {
-                string shot = _api.RapidFireTarget(tactic, rapid, _decision.GetPlan(), _config.RapidFireMaxDistance);
-                if (shot == null) return false;
-                if (_config.LogRapidFireDecisions) _logger.Info("Selected Rapid Fire: " + shot);
-                return true;
+                _decision.SelectedShot = _api.SelectShot(tactic, rapid, _decision.GetPlan(), _config, _logger);
             }
-            catch (Exception ex) { Warn(ex); return false; }
+            catch (Exception ex) { Warn(ex); }
+            return _decision.SelectedShot.Value;
         }
 
         private static void Warn(Exception ex)

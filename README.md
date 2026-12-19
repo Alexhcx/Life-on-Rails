@@ -6,7 +6,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 - `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailHumanCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
-- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions and a native Rapid Fire decision for conventional pistols, SMGs and assault rifles.
+- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions and prioritizes Kneecap Shot, Burst and Rapid Fire according to the current threat.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/CompanionHud/` -> A smaller native portrait, resource bars and status effects below the player HUD for the current follower.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
@@ -525,7 +525,13 @@ Hostile NPCs using the native `humanSoldier` tactic gain extra combat options fr
 
 **Rapid Fire** is guaranteed for conventional firearm pistols, SMGs and assault rifles at level 10 or higher, even when the NPC already meets the minimum. It counts toward the minimum once. Energy and chemical pistols, sniper rifles, shotguns and heavy weapons never receive Rapid Fire from this module.
 
-The soldier considers Rapid Fire after the native Execute check and before advancing for Burst. The target must be visible, within weapon range and within `RapidFireMaxDistance` tiles, with at least three rounds loaded. If a second visible enemy is within two tiles of the target and the native Burst check passes, the soldier leaves the choice to the original tactics. The game handles AP, accuracy, ammunition, cooldowns, and action failure.
+After the native Execute check, soldiers using conventional pistols, SMGs, assault rifles or crossbows evaluate their visible primary target within weapon range:
+
+1. **Kneecap Shot** takes priority against a melee target within seven tiles if the soldier has the attack and can use it with the current weapon. The AI uses the target's current combat archetype, so it can react on the first turn without tracking movement.
+2. **Burst** is the fallback against that same melee threat when Kneecap Shot is unavailable, including during cooldown. The native Burst checks still apply, including weapon compatibility, AP, ammunition, range, previous failures and the soldier's friendly-fire policy. A group alone never triggers Burst, and the soldier skips the advance-for-Burst maneuver.
+3. **Rapid Fire** is considered next for eligible firearms, including against ranged targets. It requires at least three rounds loaded and a target within `RapidFireMaxDistance` tiles. This setting does not limit Kneecap Shot or Burst.
+
+If none of these shots are selected, the soldier continues with the remaining native options. The game handles accuracy, ammunition consumption, cooldowns and action failure. Soldiers outside these profiles keep their original Burst decisions, including Shotgun Burst.
 
 | Level | Default minimum | Preferred attacks / tactical abilities |
 |---|---:|---:|
@@ -559,7 +565,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/advancedTatics/conf
 ```
 
 - `Enabled`: set to `false` to disable all changes. Restart the game after editing settings.
-- `EnableAbilityDistribution`: set to `false` to use the Rapid Fire decision only for eligible soldiers who already have the attack.
+- `EnableAbilityDistribution`: set to `false` to keep shot priorities but use only actions already available to the soldier.
 - `MinimumAbilitiesByLevel`: each fixed level band accepts a total of 0–5. The Rapid Fire guarantee still applies when distribution is enabled.
 - `RapidFireMaxDistance`: 1–30 tiles, capped by the weapon's range.
 - `LogRapidFireDecisions`: log the shooter and target when the AI selects Rapid Fire. The action can still fail during execution.

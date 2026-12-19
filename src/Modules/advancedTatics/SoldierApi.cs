@@ -13,8 +13,9 @@ namespace AdvancedTatics
         private readonly UnderrailGameApi _game;
         private readonly Type _soldier, _rapidNode, _attackNode, _abilityNode, _selector;
         private readonly MethodInfo _actor, _level, _stats, _weapon, _definition, _subtype, _range, _ammo;
-        private readonly MethodInfo _attacks, _abilities, _gear, _count, _item, _canUse, _canBurst, _distance, _entity;
+        private readonly MethodInfo _attacks, _abilities, _gear, _count, _item, _canUse, _canKneecap, _canBurst;
         private readonly FieldInfo _current, _branch, _advance, _aimed, _choices, _node, _success, _failure;
+        private readonly FieldInfo _kneecapNode, _burstNode, _condition;
         private readonly ConstructorInfo _entry;
         private readonly Type _burst, _shotgunBurst;
         private readonly Dictionary<string, Type> _types;
@@ -61,8 +62,6 @@ namespace AdvancedTatics
             _gear = Method(character, "r");
             _count = Method(list, "a");
             _item = Method(list, "a", typeof(int));
-            _entity = Method(Native("amc"), "a8");
-            _distance = Method(Native("aw1"), "b", Native("b0b"), Native("b0b"));
             _burst = Native("c91");
             _shotgunBurst = Native("bom");
             _types = new Dictionary<string, Type> {
@@ -82,13 +81,17 @@ namespace AdvancedTatics
             _branch = Field(_soldier, "d");
             _advance = Field(_soldier, "u");
             _aimed = Field(_soldier, "ai");
+            _kneecapNode = Field(_soldier, "ap");
+            _burstNode = Field(_soldier, "ao");
             _attackNode = _aimed.FieldType.GetGenericTypeDefinition();
             _abilityNode = Field(_soldier, "c6").FieldType.GetGenericTypeDefinition();
             _rapidNode = _attackNode.MakeGenericType(_types["RapidFire"]);
             _canUse = Method(_rapidNode, "a", tactic);
+            _canKneecap = Method(_soldier, "bx", tactic);
             _canBurst = Method(_soldier, "cn", tactic);
             _choices = Field(_selector, "a");
             _node = Field(Native("arr"), "a");
+            _condition = Field(Native("arr"), "b");
             _success = Field(Native("t7"), "a");
             _failure = Field(Native("t7"), "b");
             _entry = Native("arr").GetConstructor(Instance, null, new[] {
@@ -109,27 +112,55 @@ namespace AdvancedTatics
             return generic == _attackNode || generic == _abilityNode;
         }
 
-        // Install a real TryInvokeSpecialAttackNode<RapidFire>. The game handles entry,
-        // action completion, cooldown, ammo, retries and the ordinary-shot fallback.
-        internal void InsertRapidFire(object tactic, Func<object, object, bool> choose)
+        internal enum Shot { Vanilla, KneecapShot, Burst, RapidFire, SkipBurst }
+
+        private object Entry(object node, Func<object, bool> condition)
+        {
+            return _entry.Invoke(new object[] { node, condition });
+        }
+
+        // The original selector can advance for Burst before it even checks Kneecap Shot.
+        // Preserve both original branches for actors outside this module's scope.
+        private object VanillaOnly(object entry, Func<object, Shot> select)
+        {
+            var original = (Delegate)_condition.GetValue(entry);
+            return Entry(_node.GetValue(entry), owner =>
+                select(owner) == Shot.Vanilla && (bool)original.DynamicInvoke(owner));
+        }
+
+        internal void InstallShotPriority(object tactic, Func<object, object, Shot> choose)
         {
             object selector = _branch.GetValue(tactic);
             IList choices = (IList)_choices.GetValue(selector);
             object advance = _advance.GetValue(tactic);
             object aimed = _aimed.GetValue(tactic);
+            object burst = _burstNode.GetValue(tactic);
+            int advanceIndex = -1, burstIndex = -1;
             for (int i = 0; i < choices.Count; i++)
             {
                 object node = _node.GetValue(choices[i]);
                 if (_rapidNode.IsInstanceOfType(node)) return;
-                if (node != advance) continue;
-                object rapid = Activator.CreateInstance(_rapidNode, true);
-                _success.SetValue(rapid, _success.GetValue(aimed));
-                _failure.SetValue(rapid, _failure.GetValue(aimed));
-                Func<object, bool> condition = owner => choose(owner, rapid);
-                choices.Insert(i, _entry.Invoke(new object[] { rapid, condition }));
-                return;
+                if (node == advance) advanceIndex = i;
+                if (node == burst) burstIndex = i;
             }
-            throw new InvalidOperationException("Cannot find the advance-for-burst decision.");
+            if (advanceIndex < 0 || burstIndex <= advanceIndex)
+                throw new InvalidOperationException("Cannot find the native Burst decisions.");
+
+            // Reuse the game's attack nodes and continuations. Evaluate the shot once per step.
+            object rapid = Activator.CreateInstance(_rapidNode, true);
+            _success.SetValue(rapid, _success.GetValue(aimed));
+            _failure.SetValue(rapid, _failure.GetValue(aimed));
+            Func<object, Shot> select = owner => choose(owner, rapid);
+            object vanillaAdvance = VanillaOnly(choices[advanceIndex], select);
+            object vanillaBurst = VanillaOnly(choices[burstIndex], select);
+            object kneeFirst = Entry(_kneecapNode.GetValue(tactic), owner => select(owner) == Shot.KneecapShot);
+            object burstSecond = Entry(burst, owner => select(owner) == Shot.Burst);
+            object rapidThird = Entry(rapid, owner => select(owner) == Shot.RapidFire);
+            choices[advanceIndex] = vanillaAdvance;
+            choices[burstIndex] = vanillaBurst;
+            choices.Insert(advanceIndex, kneeFirst);
+            choices.Insert(advanceIndex + 1, burstSecond);
+            choices.Insert(advanceIndex + 2, rapidThird);
         }
 
         internal bool Supports(Type capability) { return _supported.Contains(capability); }
@@ -150,7 +181,7 @@ namespace AdvancedTatics
         internal sealed class Plan
         {
             internal object Attacks, Abilities, Weapon, Definition;
-            internal bool UsesRapidFire;
+            internal WeaponProfile Profile;
             internal readonly HashSet<Type> ExtraAttacks = new HashSet<Type>();
             internal readonly HashSet<Type> ExtraAbilities = new HashSet<Type>();
 
@@ -177,7 +208,7 @@ namespace AdvancedTatics
             if (profile == null) return null;
 
             var plan = new Plan {
-                Weapon = weapon, Definition = definition, UsesRapidFire = profile.UsesRapidFire,
+                Weapon = weapon, Definition = definition, Profile = profile,
                 Attacks = _attacks.Invoke(character, null), Abilities = _abilities.Invoke(character, null)
             };
             if (!config.EnableAbilityDistribution) return plan;
@@ -198,32 +229,35 @@ namespace AdvancedTatics
             return plan;
         }
 
-        internal string RapidFireTarget(object tactic, object rapid, Plan plan, int maxDistance)
+        internal Shot SelectShot(object tactic, object rapid, Plan plan, TacticsConfig config, ModLogger logger)
         {
-            if (plan == null || !plan.UsesRapidFire || ((ICollection)_ammo.Invoke(plan.Weapon, null)).Count < 3 ||
-                !(bool)_canUse.Invoke(rapid, new[] { tactic })) return null;
+            if (plan == null || (!plan.Profile.UsesRapidFire && !plan.Profile.UsesKneecapShot))
+                return Shot.Vanilla;
 
             UnderrailAiApi ai = _game.Ai;
             AiTargetEvaluation eval = ai.EvaluateTargetsForNode(_branch.GetValue(tactic));
-            if (eval == null) return null;
+            if (eval == null) return Shot.Vanilla;
             object primary = ai.GetCurrentPrimaryTarget(eval.AiProps);
             AiTargetCandidate target = eval.Candidates.Find(c => c.TargetAmc == primary && c.IsVisible);
-            if (target == null || target.IsStasisDeprioritized || target.Distance > maxDistance ||
-                target.Distance > (float)_range.Invoke(plan.Definition, null)) return null;
+            if (target == null || target.IsStasisDeprioritized ||
+                target.Distance > (float)_range.Invoke(plan.Definition, null)) return Shot.SkipBurst;
 
-            // Leave a usable Burst in front of Rapid Fire for a group of visible enemies.
-            // cn also checks the native friendly-fire cone, ammo and failed-burst flag.
-            if (eval.Candidates.Count > 1 && (bool)_canBurst.Invoke(tactic, new[] { tactic }))
+            // Use the primary target only. The seven-tile Kneecap Shot limit is independent
+            // of Rapid Fire's configured limit. Native cn checks range, ammo, previous
+            // failures and the soldier's friendly-fire policy before allowing Burst.
+            if (target.Distance <= 7d &&
+                ai.GetCombatArchetype(_game.GetCharacterFromAspect(primary)) == AiCombatArchetype.Melee)
             {
-                object center = _entity.Invoke(primary, null);
-                foreach (AiTargetCandidate other in eval.Candidates)
-                {
-                    if (other == target || !other.IsVisible || other.IsStasisDeprioritized) continue;
-                    object neighbour = _entity.Invoke(other.TargetAmc, null);
-                    if ((double)_distance.Invoke(null, new[] { center, neighbour }) <= 2d) return null;
-                }
+                if ((bool)_canKneecap.Invoke(tactic, new[] { tactic })) return Shot.KneecapShot;
+                if ((bool)_canBurst.Invoke(tactic, new[] { tactic })) return Shot.Burst;
             }
-            return eval.AttackerName + " -> " + target.TargetName;
+
+            if (!plan.Profile.UsesRapidFire || target.Distance > config.RapidFireMaxDistance ||
+                ((ICollection)_ammo.Invoke(plan.Weapon, null)).Count < 3 ||
+                !(bool)_canUse.Invoke(rapid, new[] { tactic })) return Shot.SkipBurst;
+            if (config.LogRapidFireDecisions)
+                logger.Info("Selected Rapid Fire: " + eval.AttackerName + " -> " + target.TargetName);
+            return Shot.RapidFire;
         }
     }
 }
