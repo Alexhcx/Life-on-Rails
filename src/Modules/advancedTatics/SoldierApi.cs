@@ -7,7 +7,7 @@ using UnderrailModFramework;
 namespace AdvancedTatics
 {
     // Native humanSoldier decision tree and capability lists in Underrail 1.3.1.2.
-    internal sealed class SoldierApi
+    internal sealed partial class SoldierApi
     {
         private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         private readonly UnderrailGameApi _game;
@@ -106,7 +106,7 @@ namespace AdvancedTatics
             object node = _current.GetValue(tactic);
             if (node == null) return false;
             Type type = node.GetType();
-            if (type == _selector) return true;
+            if (type == _selector || (_combos != null && type == _advance.FieldType)) return true;
             if (!type.IsGenericType) return false;
             Type generic = type.GetGenericTypeDefinition();
             return generic == _attackNode || generic == _abilityNode;
@@ -128,7 +128,7 @@ namespace AdvancedTatics
                 select(owner) == Shot.Vanilla && (bool)original.DynamicInvoke(owner));
         }
 
-        internal void InstallShotPriority(object tactic, Func<object, object, Shot> choose)
+        internal bool InstallShotPriority(object tactic, Func<object, object, Shot> choose)
         {
             object selector = _branch.GetValue(tactic);
             IList choices = (IList)_choices.GetValue(selector);
@@ -139,7 +139,7 @@ namespace AdvancedTatics
             for (int i = 0; i < choices.Count; i++)
             {
                 object node = _node.GetValue(choices[i]);
-                if (_rapidNode.IsInstanceOfType(node)) return;
+                if (_rapidNode.IsInstanceOfType(node)) return false;
                 if (node == advance) advanceIndex = i;
                 if (node == burst) burstIndex = i;
             }
@@ -161,6 +161,7 @@ namespace AdvancedTatics
             choices.Insert(advanceIndex, kneeFirst);
             choices.Insert(advanceIndex + 1, burstSecond);
             choices.Insert(advanceIndex + 2, rapidThird);
+            return true;
         }
 
         internal bool Supports(Type capability) { return _supported.Contains(capability); }
@@ -180,8 +181,9 @@ namespace AdvancedTatics
 
         internal sealed class Plan
         {
-            internal object Attacks, Abilities, Weapon, Definition;
+            internal object Character, Attacks, Abilities, Weapon, Definition;
             internal WeaponProfile Profile;
+            internal int Level;
             internal readonly HashSet<Type> ExtraAttacks = new HashSet<Type>();
             internal readonly HashSet<Type> ExtraAbilities = new HashSet<Type>();
 
@@ -205,13 +207,13 @@ namespace AdvancedTatics
             object definition = _definition.Invoke(weapon, null);
             if (definition == null) return null;
             WeaponProfile profile = WeaponProfile.ForWeapon(Convert.ToString(_subtype.Invoke(definition, null)));
-            if (profile == null) return null;
+            if (profile == null && !config.EnableCombos) return null;
 
             var plan = new Plan {
-                Weapon = weapon, Definition = definition, Profile = profile,
+                Character = character, Weapon = weapon, Definition = definition, Profile = profile, Level = level,
                 Attacks = _attacks.Invoke(character, null), Abilities = _abilities.Invoke(character, null)
             };
-            if (!config.EnableAbilityDistribution) return plan;
+            if (!config.EnableAbilityDistribution || profile == null) return plan;
             var known = new HashSet<Type>();
             ReadKnown(plan.Attacks, known, false);
             int attacks = known.Count;
@@ -229,28 +231,33 @@ namespace AdvancedTatics
             return plan;
         }
 
-        internal Shot SelectShot(object tactic, object rapid, Plan plan, TacticsConfig config, ModLogger logger)
+        internal Shot DefensiveShot(object tactic, AiTargetCandidate target)
         {
-            if (plan == null || (!plan.Profile.UsesRapidFire && !plan.Profile.UsesKneecapShot))
+            // The seven-tile Kneecap Shot limit is independent of Rapid Fire. Native cn
+            // checks Burst range, ammo, previous failures and the friendly-fire policy.
+            if (target.Distance > 7d ||
+                _game.Ai.GetCombatArchetype(_game.GetCharacterFromAspect(target.TargetAmc)) != AiCombatArchetype.Melee)
+                return Shot.SkipBurst;
+            if ((bool)_canKneecap.Invoke(tactic, new[] { tactic })) return Shot.KneecapShot;
+            return (bool)_canBurst.Invoke(tactic, new[] { tactic }) ? Shot.Burst : Shot.SkipBurst;
+        }
+
+        internal Shot SelectShot(object tactic, object rapid, Plan plan, TacticsConfig config, ModLogger logger,
+            AiTargetEvaluation evaluation)
+        {
+            if (plan == null || plan.Profile == null || (!plan.Profile.UsesRapidFire && !plan.Profile.UsesKneecapShot))
                 return Shot.Vanilla;
 
             UnderrailAiApi ai = _game.Ai;
-            AiTargetEvaluation eval = ai.EvaluateTargetsForNode(_branch.GetValue(tactic));
+            AiTargetEvaluation eval = evaluation ?? ai.EvaluateTargetsForNode(_branch.GetValue(tactic));
             if (eval == null) return Shot.Vanilla;
             object primary = ai.GetCurrentPrimaryTarget(eval.AiProps);
             AiTargetCandidate target = eval.Candidates.Find(c => c.TargetAmc == primary && c.IsVisible);
             if (target == null || target.IsStasisDeprioritized ||
                 target.Distance > (float)_range.Invoke(plan.Definition, null)) return Shot.SkipBurst;
 
-            // Use the primary target only. The seven-tile Kneecap Shot limit is independent
-            // of Rapid Fire's configured limit. Native cn checks range, ammo, previous
-            // failures and the soldier's friendly-fire policy before allowing Burst.
-            if (target.Distance <= 7d &&
-                ai.GetCombatArchetype(_game.GetCharacterFromAspect(primary)) == AiCombatArchetype.Melee)
-            {
-                if ((bool)_canKneecap.Invoke(tactic, new[] { tactic })) return Shot.KneecapShot;
-                if ((bool)_canBurst.Invoke(tactic, new[] { tactic })) return Shot.Burst;
-            }
+            Shot defensive = DefensiveShot(tactic, target);
+            if (defensive != Shot.SkipBurst) return defensive;
 
             if (!plan.Profile.UsesRapidFire || target.Distance > config.RapidFireMaxDistance ||
                 ((ICollection)_ammo.Invoke(plan.Weapon, null)).Count < 3 ||

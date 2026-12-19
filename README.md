@@ -6,7 +6,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 - `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailHumanCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
-- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions and prioritizes Kneecap Shot, Burst and Rapid Fire according to the current threat.
+- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions, defensive shot priorities and eight combat combos.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/CompanionHud/` -> A smaller native portrait, resource bars and status effects below the player HUD for the current follower.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
@@ -544,7 +544,24 @@ If none of these shots are selected, the soldier continues with the remaining na
 
 Original attacks and abilities count toward the total, excluding Burst and Shotgun Burst. The module fills open slots deterministically, prioritizing attacks for odd slots. For example, a level 20 assault rifle user with only Burst gains Rapid Fire, Aimed Shot and Sprint. A level 15 pistol user with Aimed Shot, Kneecap Shot and Execute keeps all three and gains Rapid Fire. Native targeting and activation conditions still apply.
 
-Additional profiles cover sniper rifles, crossbows, sledgehammers, knives, swords, spears, combat gloves and recognized unarmed attacks. Unsupported weapon subtypes retain their native actions. Mixed psi users keep their original casting priorities. The distribution does not add passive feats, consumables or psi powers.
+Additional profiles cover sniper rifles, crossbows, sledgehammers, knives, swords, spears, combat gloves and recognized unarmed attacks. Unsupported weapon subtypes retain their native weapon actions. The distribution does not add passive feats, consumables or psi powers.
+
+#### Combat combos
+
+Levels 1–9 keep the original AI. Levels 10–14 use individual actions and defensive shot priorities. At levels 15–19, soldiers can start a simple sequence and check the remaining AP after the opener. From level 20, they budget AP for both attacks before starting a pair. Level 25 adds movement behind the target. Below level 30 a soldier attempts one combo per turn. At level 30 and above, the soldier can attempt multiple compatible sequences with different opening actions while resources last.
+
+| Minimum level | Profile | Sequence and conditions |
+|---:|---|---|
+| 15 | Conventional pistol | Rapid Fire → Point Shot. Requires four loaded rounds and respects `RapidFireMaxDistance`. |
+| 15 | Sledgehammer | Pummel → Super Slam against an adjacent target. |
+| 15 | Combat gloves or unarmed | Dirty Kick → Heavy Punch. Continue only if the target becomes stunned or incapacitated. |
+| 15 | Psi caster | Premeditation → a usable offensive power the soldier already knows. The AI checks the power's native targeting and safety rules and confirms Premeditation took effect. |
+| 15 / 20 | Sniper rifle | Snipe → Aimed Shot if already hidden. From level 20 the sniper can activate Stealth first, reserving AP for Snipe. If AP run out after Snipe, the sniper can try Aimed Shot on a later turn with the same weapon and target. |
+| 20 | Conventional pistol | Dirty Kick → Execute at close range. The kick must leave the target stunned or incapacitated. Both pistol combos yield to defensive shots and leave already disabled targets to the original Execute check. |
+| 20 | Sword or machete | Flurry → Decapitate. The native hit chance check applies to Flurry. Decapitate requires an eligible target below half health after Flurry. |
+| 25 | Knife or dagger | Move behind the target → Cut-Throat. Skip movement if already in position. Use Sprint only when the extra movement points make a controlled rear tile reachable. Check the rear angle again on arrival. An incapacitated, unfrozen target qualifies; stun alone requires a stealthed attacker who has avoided full detection. |
+
+With ability distribution enabled, missing combo actions are available temporarily during the relevant AI checks and execution. These grants are separate from the normal minimum and never enter the saved ability lists. The game handles movement, hit rolls, damage, AP, ammunition, psi and cooldowns. A failed action, changed weapon or target, lost visibility or unmet prerequisite stops the sequence. The AI can still choose its usual individual actions.
 
 Configuration file (auto-generated at `UnderrailMods/Modules/advancedTatics/config.json`):
 
@@ -560,15 +577,19 @@ Configuration file (auto-generated at `UnderrailMods/Modules/advancedTatics/conf
     "30": 5
   },
   "RapidFireMaxDistance": 6,
-  "LogRapidFireDecisions": false
+  "LogRapidFireDecisions": false,
+  "EnableCombos": true,
+  "LogComboDecisions": false
 }
 ```
 
 - `Enabled`: set to `false` to disable all changes. Restart the game after editing settings.
-- `EnableAbilityDistribution`: set to `false` to keep shot priorities but use only actions already available to the soldier.
+- `EnableAbilityDistribution`: set to `false` to keep shot priorities and combos but use only actions already available to the soldier.
 - `MinimumAbilitiesByLevel`: each fixed level band accepts a total of 0–5. The Rapid Fire guarantee still applies when distribution is enabled.
 - `RapidFireMaxDistance`: 1–30 tiles, capped by the weapon's range.
 - `LogRapidFireDecisions`: log the shooter and target when the AI selects Rapid Fire. The action can still fail during execution.
+- `EnableCombos`: set to `false` to disable sequences while retaining individual actions and defensive shot priorities.
+- `LogComboDecisions`: log each planned sequence and each queued action with the soldier and target names. A queued action can miss or fail.
 
 ---
 
