@@ -49,6 +49,7 @@ namespace AdvancedTatics
         internal readonly string[] Attacks;
         internal readonly string[] Tactics;
         internal bool UsesRapidFire { get { return Attacks[0] == "RapidFire"; } }
+        internal bool UsesKneecapShot { get { return Array.IndexOf(Attacks, "KneecapShot") >= 0; } }
 
         private WeaponProfile(string[] attacks, params string[] tactics)
         {
