@@ -8,9 +8,9 @@ namespace AdvancedTatics
     {
         public string Id { get { return "advancedTatics"; } }
         public string Name { get { return "Advanced Tactics"; } }
-        public string Version { get { return "1.1.0"; } }
+        public string Version { get { return "1.2.0"; } }
         public string Author { get { return "CustomMod"; } }
-        public string Description { get { return "Grants hostile soldiers level-based combat actions and prioritizes shots against melee threats."; } }
+        public string Description { get { return "Gives hostile soldiers level-based attacks, defensive shot priorities and combat combos."; } }
 
         private static SoldierApi _api;
         private static TacticsConfig _config;
@@ -21,12 +21,14 @@ namespace AdvancedTatics
         // Restrict each grant to one AI step; never edit the serialized capability collections.
         [ThreadStatic] private static Decision _decision;
 
-        private sealed class Decision
+        internal sealed class Decision
         {
             internal object Tactic;
             private bool _evaluated;
             private SoldierApi.Plan _plan;
             internal SoldierApi.Shot? SelectedShot;
+            internal Type ComboAction;
+            internal AiTargetEvaluation Targets;
 
             internal SoldierApi.Plan GetPlan()
             {
@@ -54,6 +56,11 @@ namespace AdvancedTatics
                 return;
             }
             var api = new SoldierApi(context.GameApi);
+            if (_config.EnableCombos)
+            {
+                try { api.ResolveCombos(); }
+                catch (Exception ex) { _logger.Warn("Combos unavailable: " + ex.GetBaseException()); }
+            }
             Type patch = typeof(AdvancedTaticsModule);
             context.Harmony.Patch(api.Step, prefix: new HarmonyMethod(patch, "StartStep"),
                 finalizer: new HarmonyMethod(patch, "FinishStep"));
@@ -89,7 +96,9 @@ namespace AdvancedTatics
             try
             {
                 SoldierApi.Plan plan = _decision.GetPlan();
-                if (plan != null && plan.Grants(__instance, __0)) __result = true;
+                if (plan != null && (plan.Grants(__instance, __0) ||
+                    (_config.EnableAbilityDistribution && _decision.ComboAction == __0 &&
+                     _api.IsActionList(plan, __instance, __0)))) __result = true;
             }
             catch (Exception ex) { Warn(ex); }
         }
@@ -98,7 +107,9 @@ namespace AdvancedTatics
         {
             try
             {
-                if (_api != null) _api.InstallShotPriority(__instance, ChooseShot);
+                if (_api == null) return;
+                if (_api.InstallShotPriority(__instance, ChooseShot) && _config.EnableCombos)
+                    _api.InstallCombos(__instance, () => _api == null ? null : _decision, _config, _logger);
             }
             catch (Exception ex) { Warn(ex); }
         }
@@ -110,7 +121,7 @@ namespace AdvancedTatics
             _decision.SelectedShot = SoldierApi.Shot.Vanilla;
             try
             {
-                _decision.SelectedShot = _api.SelectShot(tactic, rapid, _decision.GetPlan(), _config, _logger);
+                _decision.SelectedShot = _api.SelectShot(tactic, rapid, _decision.GetPlan(), _config, _logger, _decision.Targets);
             }
             catch (Exception ex) { Warn(ex); }
             return _decision.SelectedShot.Value;

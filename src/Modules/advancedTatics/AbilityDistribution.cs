@@ -12,11 +12,13 @@ namespace AdvancedTatics
         [DataMember(Order = 3)] public MinimumAbilities MinimumAbilitiesByLevel = new MinimumAbilities();
         [DataMember(Order = 4)] public int RapidFireMaxDistance = 6;
         [DataMember(Order = 5)] public bool LogRapidFireDecisions;
+        [DataMember(Order = 6)] public bool EnableCombos = true;
+        [DataMember(Order = 7)] public bool LogComboDecisions;
 
         [OnDeserializing]
         private void Defaults(StreamingContext context)
         {
-            Enabled = EnableAbilityDistribution = true;
+            Enabled = EnableAbilityDistribution = EnableCombos = true;
             RapidFireMaxDistance = 6;
         }
     }
@@ -50,6 +52,11 @@ namespace AdvancedTatics
         internal readonly string[] Tactics;
         internal bool UsesRapidFire { get { return Attacks[0] == "RapidFire"; } }
         internal bool UsesKneecapShot { get { return Array.IndexOf(Attacks, "KneecapShot") >= 0; } }
+        internal bool SupportsCombos
+        {
+            get { return this == Pistol || this == Precision || this == Hammer || this == Fists ||
+                         this == Sword || this == Blade; }
+        }
 
         private WeaponProfile(string[] attacks, params string[] tactics)
         {
@@ -57,25 +64,25 @@ namespace AdvancedTatics
             Tactics = tactics;
         }
 
-        private static readonly WeaponProfile Pistol = new WeaponProfile(
+        internal static readonly WeaponProfile Pistol = new WeaponProfile(
             new[] { "RapidFire", "AimedShot", "KneecapShot", "Execute" }, "Sprint", "UncannyDodge");
         private static readonly WeaponProfile Smg = new WeaponProfile(
             new[] { "RapidFire", "KneecapShot", "AimedShot" }, "Sprint", "LastStand");
         private static readonly WeaponProfile Rifle = new WeaponProfile(
             new[] { "RapidFire", "AimedShot", "DirtyKick" }, "Sprint", "LastStand");
-        private static readonly WeaponProfile Precision = new WeaponProfile(
+        internal static readonly WeaponProfile Precision = new WeaponProfile(
             new[] { "AimedShot", "DirtyKick" }, "Sprint", "UncannyDodge", "LastStand");
         private static readonly WeaponProfile Crossbow = new WeaponProfile(
             new[] { "AimedShot", "KneecapShot", "DirtyKick" }, "Sprint", "UncannyDodge");
-        private static readonly WeaponProfile Hammer = new WeaponProfile(
+        internal static readonly WeaponProfile Hammer = new WeaponProfile(
             new[] { "Pummel", "SuperSlam", "ExposeWeakness" }, "Sprint", "Yell");
-        private static readonly WeaponProfile Blade = new WeaponProfile(
+        internal static readonly WeaponProfile Blade = new WeaponProfile(
             new[] { "CripplingStrike", "ExposeWeakness", "DirtyKick" }, "Sprint", "UncannyDodge");
-        private static readonly WeaponProfile Sword = new WeaponProfile(
+        internal static readonly WeaponProfile Sword = new WeaponProfile(
             new[] { "Flurry", "Decapitate", "ExposeWeakness" }, "Sprint", "UncannyDodge");
         private static readonly WeaponProfile Spear = new WeaponProfile(
             new[] { "Impale", "ExposeWeakness", "DirtyKick" }, "Fend", "Sprint");
-        private static readonly WeaponProfile Fists = new WeaponProfile(
+        internal static readonly WeaponProfile Fists = new WeaponProfile(
             new[] { "HeavyPunch", "CripplingStrike", "ExposeWeakness" }, "Sprint", "UncannyDodge");
 
         internal static WeaponProfile ForWeapon(string subtype)
