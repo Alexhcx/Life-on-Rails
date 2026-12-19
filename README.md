@@ -6,6 +6,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 - `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailHumanCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
+- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions and a native Rapid Fire decision for conventional pistols, SMGs and assault rifles.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/CompanionHud/` -> A smaller native portrait, resource bars and status effects below the player HUD for the current follower.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
@@ -54,7 +55,7 @@ When `UnderrailModLoader.exe` detects a BepInEx installation (`BepInEx.NET.Frame
 - Shares BepInEx's single `0Harmony.dll` (HarmonyX) instance across both BepInEx plugins and all `UnderrailMods` modules (preventing dual-Harmony detour conflicts).
 - Allocates the BepInEx console window when `[Logging.Console] Enabled = true` in `BepInEx/config/BepInEx.cfg`.
 - Chains into BepInEx's preloader and plugin chainloader so `FlippySwitchy` and other BepInEx plugins initialize normally.
-- Loads all enabled `UnderrailMods` modules (`AlliesFriendlyFire`, `CompanionHud`, `DogCompanion`, `gunslingerAlly`, `KillXpThreshold`, `RandomEnemyTargeting`) onto the same `underrail.exe` assembly right before the game starts.
+- Loads all enabled `UnderrailMods` modules (`advancedTatics`, `AlliesFriendlyFire`, `CompanionHud`, `DogCompanion`, `gunslingerAlly`, `KillXpThreshold`, `RandomEnemyTargeting`) onto the same `underrail.exe` assembly right before the game starts.
 
 > To disable BepInEx without deleting its files, set `"EnableBepInEx": false` in `UnderrailMods/modules.json` (or pass `--no-bepinex` to `UnderrailModLoader.exe`).
 
@@ -69,6 +70,11 @@ On first launch, the loader creates `UnderrailMods/modules.json`:
   "AutoDiscoverNewModules": true,
   "EnableBepInEx": true,
   "Modules": [
+    {
+      "Id": "advancedTatics",
+      "Enabled": true,
+      "LoadOrder": 100
+    },
     {
       "Id": "AlliesFriendlyFire",
       "Enabled": true,
@@ -510,6 +516,53 @@ Configuration file (auto-generated at `UnderrailMods/Modules/CompanionHud/config
 ```
 
 `Scale` controls the portrait and bar width relative to the player's portrait (`0.6`–`0.9`). `Gap` adds `0`–`60` pixels below the player's visible controls. Restart the game after editing these settings.
+
+---
+
+### 7. `advancedTatics`
+
+Hostile NPCs using the native `humanSoldier` tactic gain extra combat options from level 10. The module checks the active weapon during both selection and execution. It leaves the character's saved abilities, feats, gear and psi powers intact. Switching weapons updates the available actions. The module works independently of `RandomEnemyTargeting` and keeps the current primary target.
+
+**Rapid Fire** is guaranteed for conventional firearm pistols, SMGs and assault rifles at level 10 or higher, even when the NPC already meets the minimum. It counts toward the minimum once. Energy and chemical pistols, sniper rifles, shotguns and heavy weapons never receive Rapid Fire from this module.
+
+The soldier considers Rapid Fire after the native Execute check and before advancing for Burst. The target must be visible, within weapon range and within `RapidFireMaxDistance` tiles, with at least three rounds loaded. If a second visible enemy is within two tiles of the target and the native Burst check passes, the soldier leaves the choice to the original tactics. The game handles AP, accuracy, ammunition, cooldowns, and action failure.
+
+| Level | Default minimum | Preferred attacks / tactical abilities |
+|---|---:|---:|
+| 1–9 | Unchanged | Unchanged |
+| 10–14 | 1 | 1 / 0 |
+| 15–19 | 2 | 1 / 1 |
+| 20–24 | 3 | 2 / 1 |
+| 25–29 | 4 | 2 / 2 |
+| 30+ | 5 | 3 / 2 |
+
+Original attacks and abilities count toward the total, excluding Burst and Shotgun Burst. The module fills open slots deterministically, prioritizing attacks for odd slots. For example, a level 20 assault rifle user with only Burst gains Rapid Fire, Aimed Shot and Sprint. A level 15 pistol user with Aimed Shot, Kneecap Shot and Execute keeps all three and gains Rapid Fire. Native targeting and activation conditions still apply.
+
+Additional profiles cover sniper rifles, crossbows, sledgehammers, knives, swords, spears, combat gloves and recognized unarmed attacks. Unsupported weapon subtypes retain their native actions. Mixed psi users keep their original casting priorities. The distribution does not add passive feats, consumables or psi powers.
+
+Configuration file (auto-generated at `UnderrailMods/Modules/advancedTatics/config.json`):
+
+```json
+{
+  "Enabled": true,
+  "EnableAbilityDistribution": true,
+  "MinimumAbilitiesByLevel": {
+    "10": 1,
+    "15": 2,
+    "20": 3,
+    "25": 4,
+    "30": 5
+  },
+  "RapidFireMaxDistance": 6,
+  "LogRapidFireDecisions": false
+}
+```
+
+- `Enabled`: set to `false` to disable all changes. Restart the game after editing settings.
+- `EnableAbilityDistribution`: set to `false` to use the Rapid Fire decision only for eligible soldiers who already have the attack.
+- `MinimumAbilitiesByLevel`: each fixed level band accepts a total of 0–5. The Rapid Fire guarantee still applies when distribution is enabled.
+- `RapidFireMaxDistance`: 1–30 tiles, capped by the weapon's range.
+- `LogRapidFireDecisions`: log the shooter and target when the AI selects Rapid Fire. The action can still fail during execution.
 
 ---
 

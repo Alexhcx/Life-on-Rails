@@ -1,0 +1,125 @@
+using System;
+using HarmonyLib;
+using UnderrailModFramework;
+
+namespace AdvancedTatics
+{
+    public sealed class AdvancedTaticsModule : IUnderrailModule
+    {
+        public string Id { get { return "advancedTatics"; } }
+        public string Name { get { return "Advanced Tactics"; } }
+        public string Version { get { return "1.0.0"; } }
+        public string Author { get { return "CustomMod"; } }
+        public string Description { get { return "Grants hostile soldiers level-based combat actions and teaches them Rapid Fire."; } }
+
+        private static SoldierApi _api;
+        private static TacticsConfig _config;
+        private static ModLogger _logger;
+        private static bool _warned;
+
+        // The game checks membership once while choosing a node and again when running it.
+        // Restrict each grant to one AI step; never edit the serialized capability collections.
+        [ThreadStatic] private static Decision _decision;
+
+        private sealed class Decision
+        {
+            internal object Tactic;
+            private bool _evaluated;
+            private SoldierApi.Plan _plan;
+
+            internal SoldierApi.Plan GetPlan()
+            {
+                if (!_evaluated)
+                {
+                    _evaluated = true;
+                    _plan = _api.BuildPlan(Tactic, _config);
+                }
+                return _plan;
+            }
+        }
+
+        public void Initialize(ModContext context)
+        {
+            _logger = context.Logger;
+            _warned = false;
+            _config = context.LoadConfig(() => new TacticsConfig());
+            if (_config.MinimumAbilitiesByLevel == null) _config.MinimumAbilitiesByLevel = new MinimumAbilities();
+            _config.RapidFireMaxDistance = Math.Max(1, Math.Min(30, _config.RapidFireMaxDistance));
+            context.SaveConfig(_config);
+            if (!_config.Enabled) return;
+            if (!context.GameApi.IsInitialized || !context.GameApi.Ai.IsInitialized)
+            {
+                _logger.Error("The AI API is unavailable. No soldier tactics were changed.");
+                return;
+            }
+            var api = new SoldierApi(context.GameApi);
+            Type patch = typeof(AdvancedTaticsModule);
+            context.Harmony.Patch(api.Step, prefix: new HarmonyMethod(patch, "StartStep"),
+                finalizer: new HarmonyMethod(patch, "FinishStep"));
+            if (_config.EnableAbilityDistribution)
+                context.Harmony.Patch(api.HasCapability, postfix: new HarmonyMethod(patch, "CheckGrant"));
+            context.Harmony.Patch(api.CreateSoldier, postfix: new HarmonyMethod(patch, "OnSoldierCreated"));
+            _api = api;
+            _logger.Info("Hostile soldier tactics enabled. Rapid Fire maximum distance: " + _config.RapidFireMaxDistance);
+        }
+
+        public void Unload()
+        {
+            _decision = null;
+            _api = null;
+        }
+
+        private static void StartStep(object __instance, out Decision __state)
+        {
+            __state = _decision;
+            _decision = null;
+            try
+            {
+                if (_api != null && _api.IsSoldierStep(__instance)) _decision = new Decision { Tactic = __instance };
+            }
+            catch (Exception ex) { Warn(ex); }
+        }
+
+        private static void FinishStep(Decision __state) { _decision = __state; }
+
+        private static void CheckGrant(object __instance, Type __0, ref bool __result)
+        {
+            if (__result || _decision == null || _api == null || !_api.Supports(__0)) return;
+            try
+            {
+                SoldierApi.Plan plan = _decision.GetPlan();
+                if (plan != null && plan.Grants(__instance, __0)) __result = true;
+            }
+            catch (Exception ex) { Warn(ex); }
+        }
+
+        private static void OnSoldierCreated(object __instance)
+        {
+            try
+            {
+                if (_api != null) _api.InsertRapidFire(__instance, ChooseRapidFire);
+            }
+            catch (Exception ex) { Warn(ex); }
+        }
+
+        private static bool ChooseRapidFire(object tactic, object rapid)
+        {
+            if (_api == null || _decision == null || _decision.Tactic != tactic) return false;
+            try
+            {
+                string shot = _api.RapidFireTarget(tactic, rapid, _decision.GetPlan(), _config.RapidFireMaxDistance);
+                if (shot == null) return false;
+                if (_config.LogRapidFireDecisions) _logger.Info("Selected Rapid Fire: " + shot);
+                return true;
+            }
+            catch (Exception ex) { Warn(ex); return false; }
+        }
+
+        private static void Warn(Exception ex)
+        {
+            if (_warned) return;
+            _warned = true;
+            _logger.Warn("Could not evaluate additional soldier actions; retaining native behavior. " + ex.GetBaseException());
+        }
+    }
+}
