@@ -8,9 +8,9 @@ namespace AdvancedTatics
     {
         public string Id { get { return "advancedTatics"; } }
         public string Name { get { return "Advanced Tactics"; } }
-        public string Version { get { return "1.4.0"; } }
+        public string Version { get { return "1.5.0"; } }
         public string Author { get { return "CustomMod"; } }
-        public string Description { get { return "Gives hostile soldiers level-based attacks, situational shot priorities and combat combos."; } }
+        public string Description { get { return "Gives hostile soldiers level-based attacks, combat combos and situational consumable use."; } }
 
         private static SoldierApi _api;
         private static TacticsConfig _config;
@@ -27,6 +27,7 @@ namespace AdvancedTatics
             private bool _evaluated;
             private SoldierApi.Plan _plan;
             internal SoldierApi.Shot? SelectedShot;
+            internal SoldierApi.Supply? SupplyChoice;
             internal Type ComboAction;
             internal AiTargetEvaluation Targets;
 
@@ -56,6 +57,8 @@ namespace AdvancedTatics
                 return;
             }
             var api = new SoldierApi(context.GameApi);
+            try { api.ResolveConsumables(); }
+            catch (Exception ex) { _logger.Warn("Consumable priorities unavailable: " + ex.GetBaseException()); }
             if (_config.EnableCombos)
             {
                 try { api.ResolveCombos(); }
@@ -108,8 +111,10 @@ namespace AdvancedTatics
             try
             {
                 if (_api == null) return;
-                if (_api.InstallShotPriority(__instance, ChooseShot, ChooseAttack) && _config.EnableCombos)
-                    _api.InstallCombos(__instance, () => _api == null ? null : _decision, _config, _logger);
+                if (!_api.InstallShotPriority(__instance, ChooseShot, ChooseAttack)) return;
+                Func<Decision> current = () => _api == null ? null : _decision;
+                if (_config.EnableCombos) _api.InstallCombos(__instance, current, _config, _logger);
+                _api.InstallConsumables(__instance, current, _logger);
             }
             catch (Exception ex) { Warn(ex); }
         }

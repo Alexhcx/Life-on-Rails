@@ -228,14 +228,22 @@ namespace AdvancedTatics
             }
         }
 
-        internal Plan BuildPlan(object tactic, TacticsConfig config)
+        private object EligibleCharacter(object tactic, out int level)
         {
+            level = 0;
             object actor = _actor.Invoke(tactic, null);
             object character = _game.GetCharacterFromAspect(actor);
             if (character == null || _game.IsCharacterDead(character) || _game.IsCharacterPassive(character))
                 return null;
-            int level = (int)_level.Invoke(character, null);
-            if (level < 10 || !_game.Ai.IsCharacterAspectHostileToPlayer(actor)) return null;
+            level = (int)_level.Invoke(character, null);
+            return level >= 10 && _game.Ai.IsCharacterAspectHostileToPlayer(actor) ? character : null;
+        }
+
+        internal Plan BuildPlan(object tactic, TacticsConfig config)
+        {
+            int level;
+            object character = EligibleCharacter(tactic, out level);
+            if (character == null) return null;
             object weapon = _weapon.Invoke(_stats.Invoke(character, null), null);
             if (weapon == null) return null;
             object definition = _definition.Invoke(weapon, null);
@@ -350,7 +358,9 @@ namespace AdvancedTatics
             if (group && (bool)_canBurst.Invoke(tactic, new[] { tactic })) return Shot.Burst;
             if (target.Distance <= 7d && _game.Ai.GetCombatArchetype(victim) == AiCombatArchetype.Melee)
             {
-                if ((bool)_canKneecap.Invoke(tactic, new[] { tactic })) return Shot.KneecapShot;
+                // When both sides are wounded, spend the turn on damage instead of slowing the target.
+                if (!BothWounded(plan.Character, victim) && (bool)_canKneecap.Invoke(tactic, new[] { tactic }))
+                    return Shot.KneecapShot;
                 if (!group && plan.Profile.UsesBurst && (bool)_canBurst.Invoke(tactic, new[] { tactic })) return Shot.Burst;
             }
             if (((ICollection)_ammo.Invoke(plan.Weapon, null)).Count > 0 && (bool)_canAim.Invoke(tactic, new[] { tactic }))

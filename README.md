@@ -6,7 +6,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 - `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailHumanCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
-- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions, situational attack priorities and eight combat combos.
+- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions, situational attack priorities, consumable decisions and eight combat combos.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/CompanionHud/` -> A smaller native portrait, resource bars and status effects below the player HUD for the current follower.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
@@ -554,6 +554,19 @@ The game handles accuracy, damage, ammunition consumption, cooldowns and action 
 Original attacks and abilities count toward the total, excluding Burst and Shotgun Burst. The module fills open slots deterministically, prioritizing attacks for odd slots. For example, a level 20 assault rifle user with only Burst gains Rapid Fire, Aimed Shot and Sprint. A level 15 pistol user with Aimed Shot, Kneecap Shot and Execute keeps all three and gains Rapid Fire. Native targeting and activation conditions still apply.
 
 Additional profiles cover sniper rifles, crossbows, sledgehammers, knives, swords, spears, combat gloves and recognized unarmed attacks. Unsupported weapon subtypes retain their native weapon actions. The distribution does not add passive feats, consumables or psi powers.
+
+#### Combat consumables
+
+From level 10, hostile soldiers check their current HP and psi points during their combat turn. These rules work independently of ability distribution and combos.
+
+| Condition | Decision |
+|---|---|
+| Soldier at or below 50% HP with a visible target | Use an available Adrenaline Shot before healing so the AP boost is available this turn. |
+| Soldier at or below 50% HP | Use the game's healing item selection, including regular, advanced, super and enriched Health Hypos or Healing Salve. If target selection is pending, check the selected enemy first. |
+| Both soldier and visible primary target at or below 50% HP | Skip healing and prioritize damage. Offensive attacks and combos take precedence over defensive Kneecap Shot. Adrenaline Shot remains eligible. |
+| Psi user at or below 50% of maximum psi points with a visible target | Use a Psi Booster, or a Spirit Potion if the booster is unavailable. The threshold uses current psi points, independent of psi reserves. |
+
+The game checks inventory, AP, cooldowns and item restrictions and executes each action. The AI rechecks resources after each action and attempts each category (adrenaline, healing, psi) at most once per turn, including failed attempts. Other items retain their native rules.
 
 #### Combat combos
 
