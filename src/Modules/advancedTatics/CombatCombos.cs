@@ -56,7 +56,8 @@ namespace AdvancedTatics
                 object action = _api.NewAction(Issue, null, _soldierApi._failure.GetValue(aimed));
                 object next = _api.NextSelector(action, owner => Continue(), resume);
                 _soldierApi._success.SetValue(action, next);
-                Choices(_soldierApi._branch.GetValue(_owner)).Insert(0,
+                // Expose Weakness opens the weapon selector when it is ready.
+                Choices(_soldierApi._branch.GetValue(_owner)).Insert(1,
                     _soldierApi.Entry(action, owner => Start(false)));
                 // Both native Premeditation branches: regular casting and immobilized casters.
                 Choices(_api.PsiSelector.GetValue(_owner)).Insert(0,
@@ -78,15 +79,11 @@ namespace AdvancedTatics
                 if (!game.Companion.IsCharactersActiveCombatTurn(plan.Character, out turn) ||
                     game.Companion.IsCharacterIncapacitated(plan.Character) ||
                     game.Companion.IsCharacterFeared(plan.Character)) return null;
-                var eval = game.Ai.EvaluateTargetsForNode(_soldierApi._current.GetValue(_owner));
-                if (eval == null) return null;
-                decision.Targets = eval;
-                object primary = game.Ai.GetCurrentPrimaryTarget(eval.AiProps);
-                var target = eval.Candidates.Find(t => t.TargetAmc == primary && t.IsVisible);
-                if (target == null || target.IsStasisDeprioritized) return null;
-                object victim = game.GetCharacterFromAspect(primary);
+                var target = _soldierApi.PrimaryTarget(decision);
+                if (target == null) return null;
+                var eval = decision.Targets;
+                object victim = game.GetCharacterFromAspect(target.TargetAmc);
                 object status = _api.Status.Invoke(victim, null);
-                if ((bool)_api.Stasis.GetValue(status)) return null;
                 object combat = _api.Combat.GetValue(turn);
                 if (combat == null) return null;
                 return new Frame {

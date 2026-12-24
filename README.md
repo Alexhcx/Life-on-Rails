@@ -6,7 +6,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 - `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailHumanCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
-- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions, situational shot priorities and eight combat combos.
+- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions, situational attack priorities and eight combat combos.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/CompanionHud/` -> A smaller native portrait, resource bars and status effects below the player HUD for the current follower.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
@@ -525,6 +525,8 @@ Configuration file (auto-generated at `UnderrailMods/Modules/CompanionHud/config
 
 Hostile NPCs using the native `humanSoldier` tactic gain extra combat options from level 10. The module checks the active weapon during both selection and execution. It leaves the character's saved abilities, feats, gear and psi powers intact. Switching weapons updates the available actions. The module works independently of `RandomEnemyTargeting` and keeps the current primary target.
 
+**Expose Weakness** comes first when choosing a melee attack, ahead of new weapon combos. The soldier uses it as soon as the attack is available and the visible primary target is in reach, regardless of mechanical resistance. The attack must be known, supplied by gear or granted through the usual level-based distribution. During cooldown the soldier can use other attacks and combos.
+
 **Rapid Fire** is guaranteed for conventional firearm pistols, SMGs and assault rifles at level 10 or higher, even when the NPC already meets the minimum. It counts toward the minimum once. Energy and chemical pistols, sniper rifles, shotguns and heavy weapons never receive Rapid Fire from this module.
 
 After the native Execute check, soldiers using conventional pistols, SMGs, assault rifles, sniper rifles or crossbows evaluate their visible primary target within weapon range:
@@ -534,7 +536,11 @@ After the native Execute check, soldiers using conventional pistols, SMGs, assau
 3. **Aimed Shot** takes priority against a target at full health at any valid distance. A wounded target also qualifies beyond six tiles if the game's ranged attack preview gives at least a 70% hit chance. The soldier needs the attack, a loaded weapon and a target susceptible to critical hits. Both pistol combos yield to this shot. A sniper who can already fire Snipe from stealth keeps the Snipe → Aimed Shot sequence.
 4. **Rapid Fire** requires an eligible firearm, at least three loaded rounds and a target within `RapidFireMaxDistance` tiles. This setting only affects Rapid Fire.
 
-If none of these shots are selected, the soldier continues with the remaining native options, including the usual Aimed Shot check. The game handles accuracy, damage, ammunition consumption, cooldowns and action failure. Soldiers outside these profiles keep their original Burst decisions, including Shotgun Burst.
+If none of these shots are selected, the soldier continues with the remaining native options, including the usual Aimed Shot check. **Point Shot** is the last weapon ability considered for conventional pistols, SMGs and assault rifles. If no other ability was selected and the soldier has fewer AP than a normal attack costs, the AI tries Point Shot against the visible primary target. The game calculates both costs using the current weapon and modifiers. Point Shot still requires enough AP, ammunition, range and a ready cooldown.
+
+This low-AP option works even with combos disabled. With ability distribution enabled, the module temporarily supplies Point Shot for this action without changing the level minimum. Otherwise, the soldier must already have access to it. The Rapid Fire → Point Shot combo retains its own timing rules.
+
+The game handles accuracy, damage, ammunition consumption, cooldowns and action failure. Soldiers outside these profiles keep their original Burst decisions, including Shotgun Burst.
 
 | Level | Default minimum | Preferred attacks / tactical abilities |
 |---|---:|---:|
@@ -587,11 +593,11 @@ Configuration file (auto-generated at `UnderrailMods/Modules/advancedTatics/conf
 ```
 
 - `Enabled`: set to `false` to disable all changes. Restart the game after editing settings.
-- `EnableAbilityDistribution`: set to `false` to keep shot priorities and combos but use only actions already available to the soldier.
+- `EnableAbilityDistribution`: set to `false` to keep attack priorities and combos but use only actions already available to the soldier.
 - `MinimumAbilitiesByLevel`: each fixed level band accepts a total of 0–5. The Rapid Fire guarantee still applies when distribution is enabled.
 - `RapidFireMaxDistance`: 1–30 tiles, capped by the weapon's range.
 - `LogRapidFireDecisions`: log the shooter and target when the AI selects Rapid Fire. The action can still fail during execution.
-- `EnableCombos`: set to `false` to disable sequences while retaining individual actions and shot priorities.
+- `EnableCombos`: set to `false` to disable sequences while retaining individual actions and attack priorities.
 - `LogComboDecisions`: log each planned sequence and each queued action with the soldier and target names. A queued action can miss or fail.
 
 ---

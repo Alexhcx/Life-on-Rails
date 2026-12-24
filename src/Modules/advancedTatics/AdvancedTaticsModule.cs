@@ -8,7 +8,7 @@ namespace AdvancedTatics
     {
         public string Id { get { return "advancedTatics"; } }
         public string Name { get { return "Advanced Tactics"; } }
-        public string Version { get { return "1.3.0"; } }
+        public string Version { get { return "1.4.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description { get { return "Gives hostile soldiers level-based attacks, situational shot priorities and combat combos."; } }
 
@@ -108,10 +108,17 @@ namespace AdvancedTatics
             try
             {
                 if (_api == null) return;
-                if (_api.InstallShotPriority(__instance, ChooseShot) && _config.EnableCombos)
+                if (_api.InstallShotPriority(__instance, ChooseShot, ChooseAttack) && _config.EnableCombos)
                     _api.InstallCombos(__instance, () => _api == null ? null : _decision, _config, _logger);
             }
             catch (Exception ex) { Warn(ex); }
+        }
+
+        private static bool ChooseAttack(object tactic, object node)
+        {
+            if (_api == null || _decision == null || _decision.Tactic != tactic) return false;
+            try { return _api.CanUseAttack(_decision, node, _config); }
+            catch (Exception ex) { Warn(ex); return false; }
         }
 
         private static SoldierApi.Shot ChooseShot(object tactic, object rapid)
@@ -121,7 +128,7 @@ namespace AdvancedTatics
             _decision.SelectedShot = SoldierApi.Shot.Vanilla;
             try
             {
-                _decision.SelectedShot = _api.SelectShot(tactic, rapid, _decision.GetPlan(), _config, _logger, _decision.Targets);
+                _decision.SelectedShot = _api.SelectShot(_decision, rapid, _config, _logger);
             }
             catch (Exception ex) { Warn(ex); }
             return _decision.SelectedShot.Value;
