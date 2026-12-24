@@ -12,7 +12,7 @@ namespace GunslingerAlly
         private const string CompanionId = "gunslingerAlly";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Gunslinger Ally"; } }
-        public string Version { get { return "1.7.0"; } }
+        public string Version { get { return "1.7.1"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -1118,7 +1118,7 @@ namespace GunslingerAlly
                 api.SetCharacterFaction(efk, recruited ? gameApi.PlayerFactionId : SgsFriendlyFactionId, 0);
                 api.SetCharacterPersonalRelation(efk, gameApi.PlayerFactionId, 3);
                 api.SetCharacterFlag(efk, UnderrailGameApi.VanillaIgnorePlayerFriendlyFireFlag, true);
-                api.SetCharacterPassive(efk, recruited ? IsPassive(api) : true);
+                api.SetCompanionPassive(entity, efk, !recruited || IsPassive(api));
 
                 _lastSpawnedEfk = efk;
                 _lastSpawnedCharGuid = api.GetCharacterGuid(efk);
@@ -1172,7 +1172,7 @@ namespace GunslingerAlly
                 api.SetCharacterFaction(efk, recruited ? gameApi.PlayerFactionId : SgsFriendlyFactionId, 0);
                 api.SetCharacterPersonalRelation(efk, gameApi.PlayerFactionId, 3);
                 api.SetCharacterFlag(efk, UnderrailGameApi.VanillaIgnorePlayerFriendlyFireFlag, true);
-                api.SetCharacterPassive(efk, recruited ? IsPassive(api) : true);
+                api.SetCompanionPassive(entity, efk, !recruited || IsPassive(api));
 
                 _lastSpawnedEfk = efk;
                 _lastSpawnedCharGuid = api.GetCharacterGuid(efk);
@@ -1314,6 +1314,8 @@ namespace GunslingerAlly
                 object entity = api.GetEntityFromAi(__instance);
                 if (!IsOurCompanionEntity(api, entity)) return;
 
+                object efk = GetCharacterFromEntity(_context.GameApi, api, entity);
+                api.SyncPassiveBehavior(__instance, efk);
                 api.InjectFollowTargetBehavior(__instance, FollowTargetPriority, FollowTargetMargin);
             }
             catch { }
@@ -1508,10 +1510,10 @@ namespace GunslingerAlly
         {
             try
             {
-                if (!_retreatActive || _context == null || _config == null || __instance == null) return true;
+                if (_context == null || _config == null || __instance == null) return true;
                 UnderrailGameApi gameApi = _context.GameApi;
                 UnderrailCompanionApi api = gameApi.Companion;
-                if (!api.HasCombatRetreatApi) return true;
+                if (!api.HasCombatRetreatApi || (!_retreatActive && !api.IsPassiveCompanionAi(__instance))) return true;
 
                 object entity = api.GetEntityFromAi(__instance);
                 if (!IsOurCompanionEntity(api, entity)) return true;
@@ -1529,10 +1531,11 @@ namespace GunslingerAlly
                 }
                 if (!isTurnActive) return false;
 
+                // Hold fire on passive turns, but still allow an explicit retreat order.
                 api.ResetCombatTactic(__instance);
-                if (api.IsEntityExecutingAction(entity)) return false;
+                if (_retreatActive && api.IsEntityExecutingAction(entity)) return false;
 
-                if (_retreatMoveIssuedThisTurn)
+                if (!_retreatActive || _retreatMoveIssuedThisTurn)
                 {
                     api.EndCombatTurn(combatant);
                     _retreatMoveIssuedThisTurn = false;
@@ -2190,7 +2193,7 @@ namespace GunslingerAlly
             if (comp != null)
             {
                 object efk = GetCharacterFromEntity(gameApi, api, comp);
-                if (efk != null) api.SetCharacterPassive(efk, passive);
+                if (efk != null) api.SetCompanionPassive(comp, efk, passive);
             }
             PostLog(passive
                 ? _config.CompanionName + " switched to Passive mode."

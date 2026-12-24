@@ -11,7 +11,7 @@ namespace DogCompanion
         private const string CompanionId = "DogCompanion";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.11.0"; } }
+        public string Version { get { return "1.11.1"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -684,15 +684,14 @@ namespace DogCompanion
                     comp.SetCharacterFaction(efk, api.PlayerFactionId, 0);
                     comp.SetCharacterPersonalRelation(efk, api.PlayerFactionId, 3);
                     comp.SetCharacterFlag(efk, UnderrailGameApi.VanillaIgnorePlayerFriendlyFireFlag, true);
-                    comp.SetCharacterPassive(efk, passive);
                 }
                 else
                 {
                     comp.SetCharacterFaction(efk, SgsDogsFactionId, 0);
                     comp.SetCharacterPersonalRelation(efk, api.PlayerFactionId, 3);
                     comp.SetCharacterFlag(efk, UnderrailGameApi.VanillaIgnorePlayerFriendlyFireFlag, true);
-                    comp.SetCharacterPassive(efk, true);
                 }
+                comp.SetCompanionPassive(dog, efk, !recruited || passive);
 
                 _activeDogEfk = efk;
                 _lastSpawnedDogEfk = efk;
@@ -809,6 +808,8 @@ namespace DogCompanion
                 object entity = comp.GetEntityFromAi(__instance);
                 if (entity == null || comp.GetEntityGuid(entity) != DogEntityGuid) return;
 
+                object efk = _context.GameApi.GetCharacterFromAspect(comp.GetAmcAspect(entity));
+                comp.SyncPassiveBehavior(__instance, efk);
                 if (comp.InjectFollowTargetBehavior(__instance, FollowTargetPriority, FollowTargetMargin, true))
                 {
                     bool recruited = comp.GetGlobalBool(KeyRecruited, false);
@@ -1060,13 +1061,13 @@ namespace DogCompanion
 
         private static bool OnAiCombatUpdatePrefix(object __instance)
         {
-            if (_context == null || _config == null || !_dogRetreatActive || __instance == null) return true;
+            if (_context == null || _config == null || __instance == null) return true;
 
             try
             {
                 UnderrailGameApi api = _context.GameApi;
                 UnderrailCompanionApi comp = api.Companion;
-                if (!comp.HasCombatRetreatApi) return true;
+                if (!comp.HasCombatRetreatApi || (!_dogRetreatActive && !comp.IsPassiveCompanionAi(__instance))) return true;
 
                 object dog;
                 if (_activeDogAi != null && ReferenceEquals(__instance, _activeDogAi))
@@ -1113,15 +1114,15 @@ namespace DogCompanion
                     return false;
                 }
 
-                // Abort any previously cached combat attack tactic before issuing retreat behavior.
+                // Hold fire on passive turns, but still allow an explicit retreat order.
                 comp.ResetCombatTactic(__instance);
 
-                if (comp.IsEntityExecutingAction(dog))
+                if (_dogRetreatActive && comp.IsEntityExecutingAction(dog))
                 {
                     return false;
                 }
 
-                if (_retreatMoveIssuedThisTurn)
+                if (!_dogRetreatActive || _retreatMoveIssuedThisTurn)
                 {
                     comp.EndCombatTurn(combatant);
                     _retreatMoveIssuedThisTurn = false;
@@ -1916,7 +1917,7 @@ namespace DogCompanion
                     comp.SetCharacterFaction(efk, api.PlayerFactionId, 0);
                     comp.SetCharacterPersonalRelation(efk, api.PlayerFactionId, 3);
                     comp.SetCharacterFlag(efk, UnderrailGameApi.VanillaIgnorePlayerFriendlyFireFlag, true);
-                    comp.SetCharacterPassive(efk, false);
+                    comp.SetCompanionPassive(dog, efk, false);
                     if (_blueprintBaseline != null)
                     {
                         comp.ApplyCompanionStats(efk, _blueprintBaseline, BuildStatsSpec(), ComputeTargetDogLevel(comp), 1.0f);
@@ -2007,7 +2008,7 @@ namespace DogCompanion
                 object efk = api.GetCharacterFromAspect(amc);
                 if (efk != null)
                 {
-                    comp.SetCharacterPassive(efk, passive);
+                    comp.SetCompanionPassive(dog, efk, passive);
                 }
                 api.SpeakOverhead(amc, passive ? "*whines softly*" : "Grrr!", true);
             }

@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 namespace UnderrailModFramework
 {
@@ -221,6 +222,8 @@ namespace UnderrailModFramework
         private MethodInfo _bm6GetPropsMethod;         // bm6::y6() -> PropertyCollection
         private MethodInfo _pdGetChildrenMethod;       // pd::g() -> List<c96>
         private MethodInfo _pdAddChildMethod;          // pd::a(c96)
+        private FieldInfo _pdActiveChild;              // pd::b, including restored behavior paths
+        private MethodInfo _abortBehavior;             // c96::ack()
         private ConstructorInfo _aqsCtor;              // aqs::.ctor(string)
         private FieldInfo _aqsMarginField;             // aqs::b (float)
         private FieldInfo _c96PriorityField;           // c96::c (float)
@@ -657,6 +660,8 @@ namespace UnderrailModFramework
                 _bm6GetEntityMethod = _bm6Type.GetMethod("a8", AnyFlat, null, Type.EmptyTypes, null);
                 _pdGetChildrenMethod = _pdType.GetMethod("g", Any, null, Type.EmptyTypes, null);
                 _pdAddChildMethod = _pdType.GetMethod("a", Any, null, new[] { _c96Type }, null);
+                _pdActiveChild = _pdType.GetField("b", Any);
+                _abortBehavior = _c96Type.GetMethod("ack", Any, null, Type.EmptyTypes, null);
                 _aqsCtor = _aqsType.GetConstructor(Any, null, new[] { typeof(string) }, null);
                 _aqsMarginField = _aqsType.GetField("b", Any);
                 _c96PriorityField = _c96Type.GetField("c", Any);
@@ -2198,6 +2203,78 @@ namespace UnderrailModFramework
         {
             if (efk == null) return;
             _efkPassiveField.SetValue(efk, passive);
+        }
+
+        public void SetCompanionPassive(object entity, object efk, bool passive)
+        {
+            SetCharacterPassive(efk, passive);
+            SyncPassiveBehavior(GetAiAspect(entity), efk);
+        }
+
+        // Keep the suspended node with its own AI instance, never across despawns or saves.
+        private readonly ConditionalWeakTable<object, PassiveState> _passiveAi =
+            new ConditionalWeakTable<object, PassiveState>();
+
+        private sealed class PassiveState
+        {
+            public object Root;
+            public object Combat;
+            public int Index;
+        }
+
+        // The passive flag filters targets, but both dog and soldier AI can still
+        // select CombatNearEnemies in real time. Suspend only that branch, keeping
+        // the original node and its position for the next switch to Aggressive.
+        public void SyncPassiveBehavior(object ai, object efk)
+        {
+            if (ai == null || efk == null) return;
+            bool passive = (bool)_efkPassiveField.GetValue(efk);
+            object root = _bm6BehaviorField.GetValue(ai);
+            PassiveState state;
+            if (_passiveAi.TryGetValue(ai, out state))
+            {
+                if (passive && ReferenceEquals(state.Root, root)) return;
+                _passiveAi.Remove(ai);
+                if (!passive && state.Combat != null && ReferenceEquals(state.Root, root))
+                {
+                    IList nodes = (IList)_pdGetChildrenMethod.Invoke(root, null);
+                    nodes.Insert(Math.Min(state.Index, nodes.Count), state.Combat);
+                }
+            }
+            if (!passive) return;
+
+            state = new PassiveState { Root = root };
+            _passiveAi.Add(ai, state);
+            if (!_pdType.IsInstanceOfType(root)) return;
+            if (_c96GetNameMethod == null || _pdActiveChild == null || _abortBehavior == null)
+            {
+                _logger.Warn("Cannot suspend real-time companion attacks: missing behavior API.");
+                return;
+            }
+            IList children = (IList)_pdGetChildrenMethod.Invoke(root, null);
+            for (int i = 0; i < children.Count; i++)
+            {
+                object node = children[i];
+                if (!string.Equals(_c96GetNameMethod.Invoke(node, null) as string,
+                    "CombatNearEnemies", StringComparison.Ordinal)) continue;
+                state.Combat = node;
+                state.Index = i;
+                children.RemoveAt(i);
+                // The game ticks the active child before reconsidering priorities.
+                // Abort a restored/in-flight auto-attack without cancelling FollowTarget.
+                if (ReferenceEquals(_pdActiveChild.GetValue(root), node))
+                {
+                    _pdActiveChild.SetValue(root, null);
+                    _abortBehavior.Invoke(node, null);
+                }
+                return;
+            }
+        }
+
+        public bool IsPassiveCompanionAi(object ai)
+        {
+            PassiveState state;
+            return ai != null && _passiveAi.TryGetValue(ai, out state);
         }
 
         public void GetHealth(object efk, out float currentHp, out float maxHp)
