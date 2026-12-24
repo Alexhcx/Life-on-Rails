@@ -91,7 +91,7 @@ namespace GunslingerAlly
             string modeText = (following ? "Following" : "Waiting") + ", " + (passive ? "Passive" : "Aggressive");
             string weaponText = string.IsNullOrEmpty(equippedWeaponName) ? "Unarmed" : equippedWeaponName;
             string statusLine = string.Format(
-                "Ready when you are. What's the call?" +
+                "Ready when you are. What's the call?\n\n" +
                 "[{0} ({1}) | Level {2} | HP: {3}/{4} | Weapon: {5} | Mode: {6}]",
                 config.CompanionName, config.Archetype, level, curHp, maxHp, weaponText, modeText);
 
