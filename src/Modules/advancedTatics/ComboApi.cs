@@ -33,7 +33,7 @@ namespace AdvancedTatics
             internal readonly Dictionary<string, Skill> Skills = new Dictionary<string, Skill>();
             internal readonly MethodInfo Bind, GetSkill, Cost, Range, Cooldown, Has, PsiList, Status, HasFlag, Immune,
                 Round, StatusList, HasStatus, SprintBonus, Callback;
-            internal readonly FieldInfo Combat, AP, MP, Frozen, Incapacitated, Stasis, Immobile, PsiSelector, UtilitySelector;
+            internal readonly FieldInfo Combat, AP, MP, Frozen, Incapacitated, Immobile, PsiSelector, UtilitySelector;
             internal readonly ConstructorInfo Preview, ActionNode, Selector;
             internal readonly Type EntryType;
             internal readonly RearApproach Rear;
@@ -85,11 +85,10 @@ namespace AdvancedTatics
                 SprintBonus = Method(api.Native("bbc"), "b", context);
                 Combat = Field(turn, "a");
                 Round = Method(Combat.FieldType, "ahm");
-                AP = Field(turn, "c");
+                AP = api._ap;
                 MP = Field(turn, "d");
                 Incapacitated = Field(status, "c");
                 Frozen = Field(status, "h");
-                Stasis = Field(status, "k");
                 Immobile = Field(status, "b");
                 PsiSelector = Field(api._soldier, "e");
                 UtilitySelector = Field(api._soldier, "a");

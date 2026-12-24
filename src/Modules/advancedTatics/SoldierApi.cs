@@ -11,13 +11,15 @@ namespace AdvancedTatics
     {
         private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         private readonly UnderrailGameApi _game;
-        private readonly Type _soldier, _rapidNode, _attackNode, _abilityNode, _selector;
+        private readonly Type _soldier, _rapidNode, _pointNode, _attackNode, _abilityNode, _selector;
         private readonly MethodInfo _actor, _level, _stats, _weapon, _definition, _subtype, _range, _ammo;
         private readonly MethodInfo _attacks, _abilities, _gear, _count, _item, _canUse, _canKneecap, _canBurst;
         private readonly MethodInfo _canAim, _status, _entity, _distance, _center, _vector, _angle, _burstArc;
         private readonly FieldInfo _stasis;
         private readonly FieldInfo _current, _branch, _advance, _aimed, _choices, _node, _success, _failure;
         private readonly FieldInfo _kneecapNode, _burstNode, _condition;
+        private readonly FieldInfo _exposeNode, _ap;
+        private readonly MethodInfo _canExpose, _canPoint, _normalCost;
         private readonly ConstructorInfo _entry;
         private readonly Type _burst, _shotgunBurst;
         private readonly Dictionary<string, Type> _types;
@@ -67,7 +69,7 @@ namespace AdvancedTatics
             _burst = Native("c91");
             _shotgunBurst = Native("bom");
             _types = new Dictionary<string, Type> {
-                { "RapidFire", Native("uw") }, { "AimedShot", Native("e77") },
+                { "RapidFire", Native("uw") }, { "AimedShot", Native("e77") }, { "PointShot", Native("d5j") },
                 { "KneecapShot", Native("d9w") }, { "Execute", Native("b13") },
                 { "DirtyKick", Native("czi") }, { "Pummel", Native("bho") },
                 { "SuperSlam", Native("cbi") }, { "ExposeWeakness", Native("csr") },
@@ -88,6 +90,12 @@ namespace AdvancedTatics
             _attackNode = _aimed.FieldType.GetGenericTypeDefinition();
             _abilityNode = Field(_soldier, "c6").FieldType.GetGenericTypeDefinition();
             _rapidNode = _attackNode.MakeGenericType(_types["RapidFire"]);
+            _pointNode = _attackNode.MakeGenericType(_types["PointShot"]);
+            _canPoint = Method(_pointNode, "a", tactic);
+            _normalCost = Method(Native("dcu"), "av");
+            _ap = Field(Native("d4n"), "c");
+            _exposeNode = Field(_soldier, "a1");
+            _canExpose = Method(_soldier, "bw", tactic);
             _canUse = Method(_rapidNode, "a", tactic);
             _canKneecap = Method(_soldier, "bx", tactic);
             _canBurst = Method(_soldier, "cn", tactic);
@@ -141,7 +149,16 @@ namespace AdvancedTatics
                 select(owner) == Shot.Vanilla && (bool)original.DynamicInvoke(owner));
         }
 
-        internal bool InstallShotPriority(object tactic, Func<object, object, Shot> choose)
+        private object NewShot(Type type, object template)
+        {
+            object shot = Activator.CreateInstance(type, true);
+            _success.SetValue(shot, _success.GetValue(template));
+            _failure.SetValue(shot, _failure.GetValue(template));
+            return shot;
+        }
+
+        internal bool InstallShotPriority(object tactic, Func<object, object, Shot> choose,
+            Func<object, object, bool> chooseAttack)
         {
             object selector = _branch.GetValue(tactic);
             IList choices = (IList)_choices.GetValue(selector);
@@ -160,9 +177,11 @@ namespace AdvancedTatics
                 throw new InvalidOperationException("Cannot find the native Burst decisions.");
 
             // Reuse the game's attack nodes and continuations. Evaluate the shot once per step.
-            object rapid = Activator.CreateInstance(_rapidNode, true);
-            _success.SetValue(rapid, _success.GetValue(aimed));
-            _failure.SetValue(rapid, _failure.GetValue(aimed));
+            object rapid = NewShot(_rapidNode, aimed);
+            object point = NewShot(_pointNode, aimed);
+            object expose = _exposeNode.GetValue(tactic);
+            if (_condition.GetValue(choices[choices.Count - 1]) != null)
+                throw new InvalidOperationException("Cannot find the native weapon fallback.");
             Func<object, Shot> select = owner => choose(owner, rapid);
             object vanillaAdvance = VanillaOnly(choices[advanceIndex], select);
             object vanillaBurst = VanillaOnly(choices[burstIndex], select);
@@ -172,6 +191,10 @@ namespace AdvancedTatics
             choices.Insert(advanceIndex + 1, Entry(_kneecapNode.GetValue(tactic), owner => select(owner) == Shot.KneecapShot));
             choices.Insert(advanceIndex + 2, Entry(aimed, owner => select(owner) == Shot.AimedShot));
             choices.Insert(advanceIndex + 3, Entry(rapid, owner => select(owner) == Shot.RapidFire));
+            // The original Expose Weakness entry remains available to the native AI.
+            choices.Insert(0, Entry(expose, owner => chooseAttack(owner, expose)));
+            // Let every other native ability run its own predicate before spending spare AP.
+            choices.Insert(choices.Count - 1, Entry(point, owner => chooseAttack(owner, point)));
             return true;
         }
 
@@ -239,7 +262,56 @@ namespace AdvancedTatics
                 if (_tactics.Contains(type)) plan.ExtraAbilities.Add(type);
                 else plan.ExtraAttacks.Add(type);
             }
+            // The native node checks membership again in a separate execution step.
+            if (_pointNode.IsInstanceOfType(_current.GetValue(tactic)) && BelowNormalAttackCost(plan))
+                plan.ExtraAttacks.Add(_types["PointShot"]);
             return plan;
+        }
+
+        private bool BelowNormalAttackCost(Plan plan)
+        {
+            object turn;
+            if (!plan.Profile.UsesRapidFire || !_game.Companion.IsCharactersActiveCombatTurn(plan.Character, out turn))
+                return false;
+            // dcu.av includes the active weapon and the attacker's current AP modifiers.
+            // Point Shot's own predicate checks its discounted cost and cooldown.
+            double remaining = (double)_ap.GetValue(turn);
+            return remaining > 0 && remaining < (int)_normalCost.Invoke(_stats.Invoke(plan.Character, null), null);
+        }
+
+        private AiTargetCandidate PrimaryTarget(AdvancedTaticsModule.Decision decision)
+        {
+            var ai = _game.Ai;
+            if (decision.Targets == null)
+                decision.Targets = ai.EvaluateTargetsForNode(_current.GetValue(decision.Tactic));
+            if (decision.Targets == null) return null;
+            object primary = ai.GetCurrentPrimaryTarget(decision.Targets.AiProps);
+            var target = decision.Targets.Candidates.Find(c => c.TargetAmc == primary && c.IsVisible);
+            if (target == null || target.IsStasisDeprioritized || InStasis(_game.GetCharacterFromAspect(primary)))
+                return null;
+            return target;
+        }
+
+        internal bool CanUseAttack(AdvancedTaticsModule.Decision decision, object node, TacticsConfig config)
+        {
+            Plan plan = decision.GetPlan();
+            if (plan == null || plan.Profile == null) return false;
+            object tactic = decision.Tactic;
+            bool point = _pointNode.IsInstanceOfType(node);
+            if (point)
+            {
+                if (!BelowNormalAttackCost(plan) || ((ICollection)_ammo.Invoke(plan.Weapon, null)).Count == 0) return false;
+            }
+            else if (plan.Profile.UsesRangedShots || !(bool)_canExpose.Invoke(tactic, new[] { tactic }))
+                return false;
+
+            var target = PrimaryTarget(decision);
+            if (target == null) return false;
+            float range = (float)_range.Invoke(plan.Definition, null);
+            if (!point) return target.Distance <= (range == 0 ? 1.415d : range);
+            if (target.Distance > range) return false;
+            if (config.EnableAbilityDistribution) plan.ExtraAttacks.Add(_types["PointShot"]);
+            return (bool)_canPoint.Invoke(node, new[] { tactic });
         }
 
         private object Center(object entity)
@@ -292,30 +364,27 @@ namespace AdvancedTatics
             return Shot.SkipBurst;
         }
 
-        internal Shot SelectShot(object tactic, object rapid, Plan plan, TacticsConfig config, ModLogger logger,
-            AiTargetEvaluation evaluation)
+        internal Shot SelectShot(AdvancedTaticsModule.Decision decision, object rapid, TacticsConfig config, ModLogger logger)
         {
+            Plan plan = decision.GetPlan();
             if (plan == null || plan.Profile == null || !plan.Profile.UsesRangedShots)
                 return Shot.Vanilla;
 
-            UnderrailAiApi ai = _game.Ai;
-            AiTargetEvaluation eval = evaluation ?? ai.EvaluateTargetsForNode(_branch.GetValue(tactic));
-            if (eval == null) return Shot.Vanilla;
-            object primary = ai.GetCurrentPrimaryTarget(eval.AiProps);
-            AiTargetCandidate target = eval.Candidates.Find(c => c.TargetAmc == primary && c.IsVisible);
-            if (target == null || target.IsStasisDeprioritized) return Shot.SkipBurst;
+            object tactic = decision.Tactic;
+            var target = PrimaryTarget(decision);
+            if (target == null) return decision.Targets == null ? Shot.Vanilla : Shot.SkipBurst;
 
             float range = (float)_range.Invoke(plan.Definition, null);
-            object victim = _game.GetCharacterFromAspect(primary);
-            if (target.Distance > range || InStasis(victim)) return Shot.SkipBurst;
-            Shot priority = PriorityShot(tactic, plan, eval, target, victim, range);
+            if (target.Distance > range) return Shot.SkipBurst;
+            object victim = _game.GetCharacterFromAspect(target.TargetAmc);
+            Shot priority = PriorityShot(tactic, plan, decision.Targets, target, victim, range);
             if (priority != Shot.SkipBurst) return priority;
 
             if (!plan.Profile.UsesRapidFire || target.Distance > config.RapidFireMaxDistance ||
                 ((ICollection)_ammo.Invoke(plan.Weapon, null)).Count < 3 ||
                 !(bool)_canUse.Invoke(rapid, new[] { tactic })) return Shot.SkipBurst;
             if (config.LogRapidFireDecisions)
-                logger.Info("Selected Rapid Fire: " + eval.AttackerName + " -> " + target.TargetName);
+                logger.Info("Selected Rapid Fire: " + decision.Targets.AttackerName + " -> " + target.TargetName);
             return Shot.RapidFire;
         }
     }
