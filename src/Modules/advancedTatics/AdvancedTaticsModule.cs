@@ -8,9 +8,9 @@ namespace AdvancedTatics
     {
         public string Id { get { return "advancedTatics"; } }
         public string Name { get { return "Advanced Tactics"; } }
-        public string Version { get { return "1.2.0"; } }
+        public string Version { get { return "1.3.0"; } }
         public string Author { get { return "CustomMod"; } }
-        public string Description { get { return "Gives hostile soldiers level-based attacks, defensive shot priorities and combat combos."; } }
+        public string Description { get { return "Gives hostile soldiers level-based attacks, situational shot priorities and combat combos."; } }
 
         private static SoldierApi _api;
         private static TacticsConfig _config;

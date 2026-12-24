@@ -51,7 +51,8 @@ namespace AdvancedTatics
         internal readonly string[] Attacks;
         internal readonly string[] Tactics;
         internal bool UsesRapidFire { get { return Attacks[0] == "RapidFire"; } }
-        internal bool UsesKneecapShot { get { return Array.IndexOf(Attacks, "KneecapShot") >= 0; } }
+        internal bool UsesBurst { get { return this == Smg || this == Rifle; } }
+        internal bool UsesRangedShots { get { return UsesRapidFire || this == Precision || this == Crossbow; } }
         internal bool SupportsCombos
         {
             get { return this == Pistol || this == Precision || this == Hammer || this == Fists ||

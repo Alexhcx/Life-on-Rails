@@ -6,7 +6,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 - `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailHumanCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
-- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions, defensive shot priorities and eight combat combos.
+- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions, situational shot priorities and eight combat combos.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/CompanionHud/` -> A smaller native portrait, resource bars and status effects below the player HUD for the current follower.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
@@ -527,13 +527,14 @@ Hostile NPCs using the native `humanSoldier` tactic gain extra combat options fr
 
 **Rapid Fire** is guaranteed for conventional firearm pistols, SMGs and assault rifles at level 10 or higher, even when the NPC already meets the minimum. It counts toward the minimum once. Energy and chemical pistols, sniper rifles, shotguns and heavy weapons never receive Rapid Fire from this module.
 
-After the native Execute check, soldiers using conventional pistols, SMGs, assault rifles or crossbows evaluate their visible primary target within weapon range:
+After the native Execute check, soldiers using conventional pistols, SMGs, assault rifles, sniper rifles or crossbows evaluate their visible primary target within weapon range:
 
-1. **Kneecap Shot** takes priority against a melee target within seven tiles if the soldier has the attack and can use it with the current weapon. The AI uses the target's current combat archetype, so it can react on the first turn without tracking movement.
-2. **Burst** is the fallback against that same melee threat when Kneecap Shot is unavailable, including during cooldown. The native Burst checks still apply, including weapon compatibility, AP, ammunition, range, previous failures and the soldier's friendly-fire policy. A group alone never triggers Burst, and the soldier skips the advance-for-Burst maneuver.
-3. **Rapid Fire** is considered next for eligible firearms, including against ranged targets. It requires at least three rounds loaded and a target within `RapidFireMaxDistance` tiles. This setting does not limit Kneecap Shot or Burst.
+1. **Burst against a group** comes first for SMGs and assault rifles. A second visible enemy must be within two tiles of the primary target, in weapon range and inside the weapon's firing cone. The AI excludes enemies in stasis and keeps its original target.
+2. **Kneecap Shot** takes priority against a melee threat within seven tiles if the soldier can use it. **Burst** remains the defensive fallback when Kneecap Shot is unavailable. Both uses of Burst respect the native weapon, AP, ammunition, range, previous failure and friendly-fire checks. The soldier skips the advance-for-Burst maneuver.
+3. **Aimed Shot** takes priority against a target at full health at any valid distance. A wounded target also qualifies beyond six tiles if the game's ranged attack preview gives at least a 70% hit chance. The soldier needs the attack, a loaded weapon and a target susceptible to critical hits. Both pistol combos yield to this shot. A sniper who can already fire Snipe from stealth keeps the Snipe → Aimed Shot sequence.
+4. **Rapid Fire** requires an eligible firearm, at least three loaded rounds and a target within `RapidFireMaxDistance` tiles. This setting only affects Rapid Fire.
 
-If none of these shots are selected, the soldier continues with the remaining native options. The game handles accuracy, ammunition consumption, cooldowns and action failure. Soldiers outside these profiles keep their original Burst decisions, including Shotgun Burst.
+If none of these shots are selected, the soldier continues with the remaining native options, including the usual Aimed Shot check. The game handles accuracy, damage, ammunition consumption, cooldowns and action failure. Soldiers outside these profiles keep their original Burst decisions, including Shotgun Burst.
 
 | Level | Default minimum | Preferred attacks / tactical abilities |
 |---|---:|---:|
@@ -550,7 +551,7 @@ Additional profiles cover sniper rifles, crossbows, sledgehammers, knives, sword
 
 #### Combat combos
 
-Levels 1–9 keep the original AI. Levels 10–14 use individual actions and defensive shot priorities. At levels 15–19, soldiers can start a simple sequence and check the remaining AP after the opener. From level 20, they budget AP for both attacks before starting a pair. Level 25 adds movement behind the target. Below level 30 a soldier attempts one combo per turn. At level 30 and above, the soldier can attempt multiple compatible sequences with different opening actions while resources last.
+Levels 1–9 keep the original AI. Levels 10–14 use individual actions and situational shot priorities. At levels 15–19, soldiers can start a simple sequence and check the remaining AP after the opener. From level 20, they budget AP for both attacks before starting a pair. Level 25 adds movement behind the target. Below level 30 a soldier attempts one combo per turn. At level 30 and above, the soldier can attempt multiple compatible sequences with different opening actions while resources last.
 
 | Minimum level | Profile | Sequence and conditions |
 |---:|---|---|
@@ -590,7 +591,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/advancedTatics/conf
 - `MinimumAbilitiesByLevel`: each fixed level band accepts a total of 0–5. The Rapid Fire guarantee still applies when distribution is enabled.
 - `RapidFireMaxDistance`: 1–30 tiles, capped by the weapon's range.
 - `LogRapidFireDecisions`: log the shooter and target when the AI selects Rapid Fire. The action can still fail during execution.
-- `EnableCombos`: set to `false` to disable sequences while retaining individual actions and defensive shot priorities.
+- `EnableCombos`: set to `false` to disable sequences while retaining individual actions and shot priorities.
 - `LogComboDecisions`: log each planned sequence and each queued action with the soldier and target names. A queued action can miss or fail.
 
 ---

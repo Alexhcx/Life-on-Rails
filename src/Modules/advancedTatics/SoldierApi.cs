@@ -14,6 +14,8 @@ namespace AdvancedTatics
         private readonly Type _soldier, _rapidNode, _attackNode, _abilityNode, _selector;
         private readonly MethodInfo _actor, _level, _stats, _weapon, _definition, _subtype, _range, _ammo;
         private readonly MethodInfo _attacks, _abilities, _gear, _count, _item, _canUse, _canKneecap, _canBurst;
+        private readonly MethodInfo _canAim, _status, _entity, _distance, _center, _vector, _angle, _burstArc;
+        private readonly FieldInfo _stasis;
         private readonly FieldInfo _current, _branch, _advance, _aimed, _choices, _node, _success, _failure;
         private readonly FieldInfo _kneecapNode, _burstNode, _condition;
         private readonly ConstructorInfo _entry;
@@ -89,6 +91,17 @@ namespace AdvancedTatics
             _canUse = Method(_rapidNode, "a", tactic);
             _canKneecap = Method(_soldier, "bx", tactic);
             _canBurst = Method(_soldier, "cn", tactic);
+            _canAim = Method(_soldier, "ck", tactic);
+            _status = Method(character, "ai");
+            _stasis = Field(Native("cbg"), "k");
+            Type body = Native("b0b");
+            _entity = Method(Native("amc"), "a8");
+            _distance = Method(Native("aw1"), "b", body, body);
+            _center = Method(body, "aj");
+            _vector = Method(Native("d6e"), "b", _center.ReturnType);
+            Type vector = _vector.ReturnType;
+            _angle = Method(Native("bnx"), "a", vector, vector, vector);
+            _burstArc = Method(Native("bke"), "x");
             _choices = Field(_selector, "a");
             _node = Field(Native("arr"), "a");
             _condition = Field(Native("arr"), "b");
@@ -112,7 +125,7 @@ namespace AdvancedTatics
             return generic == _attackNode || generic == _abilityNode;
         }
 
-        internal enum Shot { Vanilla, KneecapShot, Burst, RapidFire, SkipBurst }
+        internal enum Shot { Vanilla, KneecapShot, Burst, AimedShot, RapidFire, SkipBurst }
 
         private object Entry(object node, Func<object, bool> condition)
         {
@@ -153,14 +166,12 @@ namespace AdvancedTatics
             Func<object, Shot> select = owner => choose(owner, rapid);
             object vanillaAdvance = VanillaOnly(choices[advanceIndex], select);
             object vanillaBurst = VanillaOnly(choices[burstIndex], select);
-            object kneeFirst = Entry(_kneecapNode.GetValue(tactic), owner => select(owner) == Shot.KneecapShot);
-            object burstSecond = Entry(burst, owner => select(owner) == Shot.Burst);
-            object rapidThird = Entry(rapid, owner => select(owner) == Shot.RapidFire);
             choices[advanceIndex] = vanillaAdvance;
             choices[burstIndex] = vanillaBurst;
-            choices.Insert(advanceIndex, kneeFirst);
-            choices.Insert(advanceIndex + 1, burstSecond);
-            choices.Insert(advanceIndex + 2, rapidThird);
+            choices.Insert(advanceIndex, Entry(burst, owner => select(owner) == Shot.Burst));
+            choices.Insert(advanceIndex + 1, Entry(_kneecapNode.GetValue(tactic), owner => select(owner) == Shot.KneecapShot));
+            choices.Insert(advanceIndex + 2, Entry(aimed, owner => select(owner) == Shot.AimedShot));
+            choices.Insert(advanceIndex + 3, Entry(rapid, owner => select(owner) == Shot.RapidFire));
             return true;
         }
 
@@ -231,21 +242,60 @@ namespace AdvancedTatics
             return plan;
         }
 
-        internal Shot DefensiveShot(object tactic, AiTargetCandidate target)
+        private object Center(object entity)
         {
-            // The seven-tile Kneecap Shot limit is independent of Rapid Fire. Native cn
-            // checks Burst range, ammo, previous failures and the friendly-fire policy.
-            if (target.Distance > 7d ||
-                _game.Ai.GetCombatArchetype(_game.GetCharacterFromAspect(target.TargetAmc)) != AiCombatArchetype.Melee)
-                return Shot.SkipBurst;
-            if ((bool)_canKneecap.Invoke(tactic, new[] { tactic })) return Shot.KneecapShot;
-            return (bool)_canBurst.Invoke(tactic, new[] { tactic }) ? Shot.Burst : Shot.SkipBurst;
+            return _vector.Invoke(null, new[] { _center.Invoke(entity, null) });
+        }
+
+        private bool InStasis(object character)
+        {
+            return (bool)_stasis.GetValue(_status.Invoke(character, null));
+        }
+
+        private bool HasBurstGroup(Plan plan, AiTargetEvaluation eval, AiTargetCandidate primary, float range)
+        {
+            if (eval.Candidates.Count < 2) return false;
+            object target = _entity.Invoke(primary.TargetAmc, null);
+            // Match avt's center-to-center cone, including the default 36-degree spread.
+            int halfArc = ((int?)_burstArc.Invoke(plan.Definition, null) ?? 36) / 2;
+            object origin = Center(_entity.Invoke(eval.AttackerAmc, null)), aim = Center(target);
+            foreach (AiTargetCandidate other in eval.Candidates)
+            {
+                if (other.TargetGuid == primary.TargetGuid || !other.IsVisible || other.Distance > range ||
+                    other.IsStasisDeprioritized || InStasis(_game.GetCharacterFromAspect(other.TargetAmc))) continue;
+                object neighbor = _entity.Invoke(other.TargetAmc, null);
+                if ((double)_distance.Invoke(null, new[] { target, neighbor }) <= 2d &&
+                    (double)_angle.Invoke(null, new[] { origin, aim, Center(neighbor) }) <= halfArc) return true;
+            }
+            return false;
+        }
+
+        private Shot PriorityShot(object tactic, Plan plan, AiTargetEvaluation eval, AiTargetCandidate target,
+            object victim, float range)
+        {
+            bool group = plan.Profile.UsesBurst && HasBurstGroup(plan, eval, target, range);
+            // Native cn checks ammunition, AP, range, previous failures and friendly fire.
+            if (group && (bool)_canBurst.Invoke(tactic, new[] { tactic })) return Shot.Burst;
+            if (target.Distance <= 7d && _game.Ai.GetCombatArchetype(victim) == AiCombatArchetype.Melee)
+            {
+                if ((bool)_canKneecap.Invoke(tactic, new[] { tactic })) return Shot.KneecapShot;
+                if (!group && plan.Profile.UsesBurst && (bool)_canBurst.Invoke(tactic, new[] { tactic })) return Shot.Burst;
+            }
+            if (((ICollection)_ammo.Invoke(plan.Weapon, null)).Count > 0 && (bool)_canAim.Invoke(tactic, new[] { tactic }))
+            {
+                float hp, max;
+                _game.Companion.GetHealth(victim, out hp, out max);
+                if ((max > 0f && hp >= max) ||
+                    (target.Distance > 6d && _game.Ai.GetRangedHitChance(eval, target) >= 0.70d))
+                    return Shot.AimedShot;
+            }
+            return Shot.SkipBurst;
         }
 
         internal Shot SelectShot(object tactic, object rapid, Plan plan, TacticsConfig config, ModLogger logger,
             AiTargetEvaluation evaluation)
         {
-            if (plan == null || plan.Profile == null || (!plan.Profile.UsesRapidFire && !plan.Profile.UsesKneecapShot))
+            if (plan == null || plan.Profile == null || !plan.Profile.UsesRangedShots)
                 return Shot.Vanilla;
 
             UnderrailAiApi ai = _game.Ai;
@@ -253,11 +303,13 @@ namespace AdvancedTatics
             if (eval == null) return Shot.Vanilla;
             object primary = ai.GetCurrentPrimaryTarget(eval.AiProps);
             AiTargetCandidate target = eval.Candidates.Find(c => c.TargetAmc == primary && c.IsVisible);
-            if (target == null || target.IsStasisDeprioritized ||
-                target.Distance > (float)_range.Invoke(plan.Definition, null)) return Shot.SkipBurst;
+            if (target == null || target.IsStasisDeprioritized) return Shot.SkipBurst;
 
-            Shot defensive = DefensiveShot(tactic, target);
-            if (defensive != Shot.SkipBurst) return defensive;
+            float range = (float)_range.Invoke(plan.Definition, null);
+            object victim = _game.GetCharacterFromAspect(primary);
+            if (target.Distance > range || InStasis(victim)) return Shot.SkipBurst;
+            Shot priority = PriorityShot(tactic, plan, eval, target, victim, range);
+            if (priority != Shot.SkipBurst) return priority;
 
             if (!plan.Profile.UsesRapidFire || target.Distance > config.RapidFireMaxDistance ||
                 ((ICollection)_ammo.Invoke(plan.Weapon, null)).Count < 3 ||

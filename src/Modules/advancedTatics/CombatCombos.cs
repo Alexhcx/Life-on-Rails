@@ -258,13 +258,21 @@ namespace AdvancedTatics
 
             private int Rounds(Frame f) { return ((ICollection)_soldierApi._ammo.Invoke(f.Plan.Weapon, null)).Count; }
 
+            private bool YieldToShot(Frame f, float range)
+            {
+                Shot shot = _soldierApi.PriorityShot(_owner, f.Plan, f.Eval, f.Target, f.Victim, range);
+                if (shot == Shot.SkipBurst) return false;
+                f.Decision.SelectedShot = shot;
+                return true;
+            }
+
             private bool PistolOpening(Frame f)
             {
-                // Leave disabled targets to native Execute and melee threats to the defensive selector.
+                // Leave disabled targets to native Execute and priority shots to the weapon selector.
+                float range = (float)_soldierApi._range.Invoke(f.Plan.Definition, null);
                 return !_soldierApi._game.Companion.IsCharacterIncapacitated(f.Victim) &&
                     !(bool)_api.Frozen.GetValue(f.Status) &&
-                    f.Target.Distance <= (float)_soldierApi._range.Invoke(f.Plan.Definition, null) &&
-                    _soldierApi.DefensiveShot(_owner, f.Target) == Shot.SkipBurst;
+                    f.Target.Distance <= range && !YieldToShot(f, range);
             }
 
             private bool StartWeapon(Frame f)
@@ -299,11 +307,13 @@ namespace AdvancedTatics
 
             private bool StartSniper(Frame f)
             {
-                if (Rounds(f) == 0 || f.Target.Distance > (float)_soldierApi._range.Invoke(f.Plan.Definition, null))
-                    return false;
+                float range = (float)_soldierApi._range.Invoke(f.Plan.Definition, null);
+                if (Rounds(f) == 0 || f.Target.Distance > range) return false;
+                // Keep a ready stealth opener and its Aimed Shot follow-up.
                 if (_soldierApi._game.Companion.IsCharacterInStealth(f.Eval.AttackerEfk))
                     return Can(f, "Snipe") && Begin(f, "Snipe", "AimedShot");
-                return f.Plan.Level >= 20 && CanHideForSnipe(f) && Begin(f, "Stealth", "Snipe", "AimedShot");
+                return f.Plan.Level >= 20 && !YieldToShot(f, range) && CanHideForSnipe(f) &&
+                    Begin(f, "Stealth", "Snipe", "AimedShot");
             }
 
             private bool CanHideForSnipe(Frame f)
