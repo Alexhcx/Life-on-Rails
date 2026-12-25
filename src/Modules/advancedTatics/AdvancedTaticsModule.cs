@@ -8,9 +8,9 @@ namespace AdvancedTatics
     {
         public string Id { get { return "advancedTatics"; } }
         public string Name { get { return "Advanced Tactics"; } }
-        public string Version { get { return "1.6.0"; } }
+        public string Version { get { return "1.7.0"; } }
         public string Author { get { return "CustomMod"; } }
-        public string Description { get { return "Gives hostile soldiers level-based attacks, combat combos, consumable decisions and grenade priorities."; } }
+        public string Description { get { return "Manages soldier ammunition and gives hostile soldiers level-based attacks, combos and item priorities."; } }
 
         private static SoldierApi _api;
         private static TacticsConfig _config;
@@ -29,6 +29,7 @@ namespace AdvancedTatics
             internal SoldierApi.Shot? SelectedShot;
             internal SoldierApi.Supply? SupplyChoice;
             internal object GrenadeChoice;
+            internal SoldierApi.AmmoState Ammo;
             internal Type ComboAction;
             internal AiTargetEvaluation Targets;
 
@@ -68,6 +69,12 @@ namespace AdvancedTatics
                 catch (Exception ex) { _logger.Warn("Combos unavailable: " + ex.GetBaseException()); }
             }
             Type patch = typeof(AdvancedTaticsModule);
+            try
+            {
+                api.ResolveAmmo();
+                context.Harmony.Patch(api.NormalAttack, prefix: new HarmonyMethod(patch, "AllowNormalAttack"));
+            }
+            catch (Exception ex) { _logger.Warn("Ammo management unavailable: " + ex.GetBaseException()); }
             context.Harmony.Patch(api.Step, prefix: new HarmonyMethod(patch, "StartStep"),
                 finalizer: new HarmonyMethod(patch, "FinishStep"));
             if (_config.EnableAbilityDistribution)
@@ -119,8 +126,15 @@ namespace AdvancedTatics
                 if (_config.EnableCombos) _api.InstallCombos(__instance, current, _config, _logger);
                 _api.InstallConsumables(__instance, current, _logger);
                 _api.InstallGrenades(__instance, current, _logger);
+                _api.InstallAmmo(__instance, current, _logger);
             }
             catch (Exception ex) { Warn(ex); }
+        }
+
+        private static bool AllowNormalAttack(object __instance)
+        {
+            try { return _api == null || _api.CanFire(__instance); }
+            catch (Exception ex) { Warn(ex); return true; }
         }
 
         private static bool ChooseAttack(object tactic, object node)

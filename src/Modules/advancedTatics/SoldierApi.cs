@@ -21,6 +21,8 @@ namespace AdvancedTatics
         private readonly FieldInfo _exposeNode, _ap;
         private readonly MethodInfo _canExpose, _canPoint, _normalCost;
         private readonly ConstructorInfo _entry;
+        private readonly ConstructorInfo _actionNode;
+        private readonly MethodInfo _callback;
         private readonly Type _burst, _shotgunBurst;
         private readonly Dictionary<string, Type> _types;
         private readonly HashSet<Type> _tactics, _supported;
@@ -117,7 +119,11 @@ namespace AdvancedTatics
             _failure = Field(Native("t7"), "b");
             _entry = Native("arr").GetConstructor(Instance, null, new[] {
                 Native("abg"), typeof(Func<,>).MakeGenericType(tactic, typeof(bool)) }, null);
-            if (_entry == null || CreateSoldier == null)
+            Type callback = typeof(Func<,>).MakeGenericType(_advance.FieldType, Native("cst"));
+            _actionNode = _advance.FieldType.GetConstructor(Instance, null, new[] { callback }, null);
+            _callback = typeof(SoldierApi).GetMethod("Wrap", BindingFlags.NonPublic | BindingFlags.Static)
+                .MakeGenericMethod(callback.GetGenericArguments());
+            if (_entry == null || CreateSoldier == null || _actionNode == null)
                 throw new MissingMethodException("Missing soldier or decision entry constructor.");
         }
 
@@ -127,7 +133,8 @@ namespace AdvancedTatics
             object node = _current.GetValue(tactic);
             if (node == null) return false;
             Type type = node.GetType();
-            if (type == _selector || (_combos != null && type == _advance.FieldType)) return true;
+            if (type == _selector || type == _advance.FieldType ||
+                (_magazines != null && type == _magazines.Swap.FieldType)) return true;
             if (!type.IsGenericType) return false;
             Type generic = type.GetGenericTypeDefinition();
             return generic == _attackNode || generic == _abilityNode ||
@@ -139,6 +146,20 @@ namespace AdvancedTatics
         private object Entry(object node, Func<object, bool> condition)
         {
             return _entry.Invoke(new object[] { node, condition });
+        }
+
+        // Both reloads and combos need a native action node that waits for completion.
+        private static Delegate Wrap<TNode, TResult>(Func<object> issue)
+        {
+            return new Func<TNode, TResult>(node => (TResult)issue());
+        }
+
+        private object NewAction(Func<object> issue, object success, object failure)
+        {
+            object node = _actionNode.Invoke(new[] { _callback.Invoke(null, new object[] { issue }) });
+            _success.SetValue(node, success);
+            _failure.SetValue(node, failure);
+            return node;
         }
 
         // The original selector can advance for Burst before it even checks Kneecap Shot.
