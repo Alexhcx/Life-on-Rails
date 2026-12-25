@@ -130,7 +130,8 @@ namespace AdvancedTatics
             if (type == _selector || (_combos != null && type == _advance.FieldType)) return true;
             if (!type.IsGenericType) return false;
             Type generic = type.GetGenericTypeDefinition();
-            return generic == _attackNode || generic == _abilityNode;
+            return generic == _attackNode || generic == _abilityNode ||
+                (_grenades != null && generic == _grenades.QuickSlot);
         }
 
         internal enum Shot { Vanilla, KneecapShot, Burst, AimedShot, RapidFire, SkipBurst }
@@ -149,7 +150,7 @@ namespace AdvancedTatics
                 select(owner) == Shot.Vanilla && (bool)original.DynamicInvoke(owner));
         }
 
-        private object NewShot(Type type, object template)
+        private object NewActionNode(Type type, object template)
         {
             object shot = Activator.CreateInstance(type, true);
             _success.SetValue(shot, _success.GetValue(template));
@@ -177,8 +178,8 @@ namespace AdvancedTatics
                 throw new InvalidOperationException("Cannot find the native Burst decisions.");
 
             // Reuse the game's attack nodes and continuations. Evaluate the shot once per step.
-            object rapid = NewShot(_rapidNode, aimed);
-            object point = NewShot(_pointNode, aimed);
+            object rapid = NewActionNode(_rapidNode, aimed);
+            object point = NewActionNode(_pointNode, aimed);
             object expose = _exposeNode.GetValue(tactic);
             if (_condition.GetValue(choices[choices.Count - 1]) != null)
                 throw new InvalidOperationException("Cannot find the native weapon fallback.");
