@@ -6,7 +6,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 - `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailHumanCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
-- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions, grenade and consumable priorities, and eight combat combos.
+- `src/Modules/advancedTatics/` -> Manages ammunition for allied and hostile soldiers. Hostile soldiers also gain level-based combat actions, grenade and consumable priorities, and eight combat combos.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/CompanionHud/` -> A smaller native portrait, resource bars and status effects below the player HUD for the current follower.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
@@ -525,6 +525,17 @@ Configuration file (auto-generated at `UnderrailMods/Modules/CompanionHud/config
 
 Hostile NPCs using the native `humanSoldier` tactic gain extra combat options from level 10. The module checks the active weapon during both selection and execution. It leaves the character's saved abilities, feats, gear and psi powers intact. Switching weapons updates the available actions. The module works independently of `RandomEnemyTargeting` and keeps the current primary target.
 
+#### Reloading and switching weapons
+
+During turn-based combat, allied and hostile NPCs using `humanSoldier` manage ammunition at every level. This includes Vance in aggressive mode. The player and passive companions are excluded. These rules work with combos and ability distribution disabled.
+
+- At **25% of magazine capacity or less**, the soldier prioritizes a reload, including between shots of a combo. A 20-round magazine qualifies at five rounds; a seven-round magazine qualifies at one.
+- A partial magazine needs the same ammunition variant. An empty magazine can take any compatible variant. The game checks the actual stack, AP cost and restrictions again before queuing its reload action.
+- The soldier keeps the current weapon while rounds remain or compatible reserves are available. If AP are insufficient, the soldier can still use remaining rounds. An empty gun cannot make a normal attack or start another weapon attack.
+- Once the gun and its reserves are empty, the soldier checks the alternate weapon and the game's inventory fallback. The game still handles batteries, including those on firearms with powered attachments, and crossbow bolts.
+
+#### Weapon priorities
+
 **Expose Weakness** comes first when choosing a melee attack, ahead of new weapon combos. The soldier uses it as soon as the attack is available and the visible primary target is in reach, regardless of mechanical resistance. The attack must be known, supplied by gear or granted through the usual level-based distribution. During cooldown the soldier can use other attacks and combos.
 
 **Rapid Fire** is guaranteed for conventional firearm pistols, SMGs and assault rifles at level 10 or higher, even when the NPC already meets the minimum. It counts toward the minimum once. Energy and chemical pistols, sniper rifles, shotguns and heavy weapons never receive Rapid Fire from this module.
@@ -578,7 +589,7 @@ The soldier tries the first safe, usable grenade in this order without a random 
 
 #### Combat combos
 
-Levels 1–9 keep the original AI. Levels 10–14 use individual actions and situational shot priorities. At levels 15–19, soldiers can start a simple sequence and check the remaining AP after the opener. From level 20, they budget AP for both attacks before starting a pair. Level 25 adds movement behind the target. Below level 30 a soldier attempts one combo per turn. At level 30 and above, the soldier can attempt multiple compatible sequences with different opening actions while resources last.
+Levels 1–9 keep their original attack choices with the ammunition rules above. Levels 10–14 use individual actions and situational shot priorities. At levels 15–19, soldiers can start a simple sequence and check the remaining AP after the opener. From level 20, they budget AP for both attacks before starting a pair. Level 25 adds movement behind the target. Below level 30 a soldier attempts one combo per turn. At level 30 and above, the soldier can attempt multiple compatible sequences with different opening actions while resources last.
 
 | Minimum level | Profile | Sequence and conditions |
 |---:|---|---|

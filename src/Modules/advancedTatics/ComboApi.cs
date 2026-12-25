@@ -32,9 +32,9 @@ namespace AdvancedTatics
             internal readonly SoldierApi Soldier;
             internal readonly Dictionary<string, Skill> Skills = new Dictionary<string, Skill>();
             internal readonly MethodInfo Bind, GetSkill, Cost, Range, Cooldown, Has, PsiList, Status, HasFlag, Immune,
-                Round, StatusList, HasStatus, SprintBonus, Callback;
+                Round, StatusList, HasStatus, SprintBonus;
             internal readonly FieldInfo Combat, AP, MP, Frozen, Incapacitated, Immobile, PsiSelector, UtilitySelector;
-            internal readonly ConstructorInfo Preview, ActionNode, Selector;
+            internal readonly ConstructorInfo Preview, Selector;
             internal readonly Type EntryType;
             internal readonly RearApproach Rear;
 
@@ -60,16 +60,12 @@ namespace AdvancedTatics
             {
                 Soldier = api;
                 Type actor = api.Native("efk"), tactic = api.Native("e1k"), context = api.Native("cnm");
-                Type turn = api.Native("d4n"), status = api.Native("cbg"), action = api.Native("a6w");
+                Type turn = api.Native("d4n"), status = api.Native("cbg");
                 EntryType = api.Native("arr");
                 Selector = api._selector.GetConstructor(Instance, null, new[] { EntryType.MakeArrayType() }, null);
-                Type callback = typeof(Func<,>).MakeGenericType(action, api.Native("cst"));
-                ActionNode = action.GetConstructor(Instance, null, new[] { callback }, null);
-                Callback = typeof(ComboApi).GetMethod("Wrap", BindingFlags.NonPublic | BindingFlags.Static)
-                    .MakeGenericMethod(callback.GetGenericArguments());
                 Preview = api.Native("eoj").GetConstructor(Instance, null, new[] { actor, typeof(object), typeof(object) }, null);
-                if (ActionNode == null || Selector == null || Preview == null)
-                    throw new MissingMethodException("Missing combat action, selector or cost preview constructor.");
+                if (Selector == null || Preview == null)
+                    throw new MissingMethodException("Missing combat selector or cost preview constructor.");
                 Bind = Method(api.Native("abg"), "c", tactic);
                 GetSkill = Method(api.Native("dgk"), "c", typeof(Type));
                 Cost = Method(api.Native("c3n"), "afh", context);
@@ -142,20 +138,6 @@ namespace AdvancedTatics
                 if (psi) return;
                 Soldier._supported.Add(capability);
                 if (self || name == "Stealth") Soldier._tactics.Add(capability);
-            }
-
-            // a6w accepts Func<a6w,cst>; the game types are resolved at runtime.
-            private static Delegate Wrap<TNode, TResult>(Func<object> issue)
-            {
-                return new Func<TNode, TResult>(node => (TResult)issue());
-            }
-
-            internal object NewAction(Func<object> issue, object success, object failure)
-            {
-                object node = ActionNode.Invoke(new[] { Callback.Invoke(null, new object[] { issue }) });
-                Soldier._success.SetValue(node, success);
-                Soldier._failure.SetValue(node, failure);
-                return node;
             }
 
             internal object NextSelector(object action, Func<object, bool> more, object fallback)

@@ -53,7 +53,7 @@ namespace AdvancedTatics
             {
                 object aimed = _soldierApi._aimed.GetValue(_owner);
                 object resume = _soldierApi._success.GetValue(aimed);
-                object action = _api.NewAction(Issue, null, _soldierApi._failure.GetValue(aimed));
+                object action = _soldierApi.NewAction(Issue, null, _soldierApi._failure.GetValue(aimed));
                 object next = _api.NextSelector(action, owner => Continue(), resume);
                 _soldierApi._success.SetValue(action, next);
                 // Expose Weakness opens the weapon selector when it is ready.
@@ -387,7 +387,7 @@ namespace AdvancedTatics
                 if (name == "DirtyKick" && !CanKick(f)) return false;
                 if (name == "RapidFire" && (Rounds(f) < 4 || f.Target.Distance > _config.RapidFireMaxDistance)) return false;
                 if ((name == "Execute" || name == "PointShot" || name == "Snipe" || name == "AimedShot") &&
-                    Rounds(f) == 0) return false;
+                    (Rounds(f) == 0 || _soldierApi.ReloadBeforeFollowUp(f.Decision))) return false;
                 if (name == "Stealth") return CanHideForSnipe(f);
                 if (name == "Premeditation")
                     return !Premeditated(f) && Can(f, name) && RecheckPower(f, _steps[1]);
