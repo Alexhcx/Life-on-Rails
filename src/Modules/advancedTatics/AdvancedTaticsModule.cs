@@ -8,9 +8,9 @@ namespace AdvancedTatics
     {
         public string Id { get { return "advancedTatics"; } }
         public string Name { get { return "Advanced Tactics"; } }
-        public string Version { get { return "1.5.0"; } }
+        public string Version { get { return "1.6.0"; } }
         public string Author { get { return "CustomMod"; } }
-        public string Description { get { return "Gives hostile soldiers level-based attacks, combat combos and situational consumable use."; } }
+        public string Description { get { return "Gives hostile soldiers level-based attacks, combat combos, consumable decisions and grenade priorities."; } }
 
         private static SoldierApi _api;
         private static TacticsConfig _config;
@@ -28,6 +28,7 @@ namespace AdvancedTatics
             private SoldierApi.Plan _plan;
             internal SoldierApi.Shot? SelectedShot;
             internal SoldierApi.Supply? SupplyChoice;
+            internal object GrenadeChoice;
             internal Type ComboAction;
             internal AiTargetEvaluation Targets;
 
@@ -59,6 +60,8 @@ namespace AdvancedTatics
             var api = new SoldierApi(context.GameApi);
             try { api.ResolveConsumables(); }
             catch (Exception ex) { _logger.Warn("Consumable priorities unavailable: " + ex.GetBaseException()); }
+            try { api.ResolveGrenades(); }
+            catch (Exception ex) { _logger.Warn("Grenade priorities unavailable: " + ex.GetBaseException()); }
             if (_config.EnableCombos)
             {
                 try { api.ResolveCombos(); }
@@ -115,6 +118,7 @@ namespace AdvancedTatics
                 Func<Decision> current = () => _api == null ? null : _decision;
                 if (_config.EnableCombos) _api.InstallCombos(__instance, current, _config, _logger);
                 _api.InstallConsumables(__instance, current, _logger);
+                _api.InstallGrenades(__instance, current, _logger);
             }
             catch (Exception ex) { Warn(ex); }
         }

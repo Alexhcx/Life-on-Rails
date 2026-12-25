@@ -6,7 +6,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 - `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailHumanCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
-- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions, situational attack priorities, consumable decisions and eight combat combos.
+- `src/Modules/advancedTatics/` -> Gives hostile soldiers level-based combat actions, grenade and consumable priorities, and eight combat combos.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/CompanionHud/` -> A smaller native portrait, resource bars and status effects below the player HUD for the current follower.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
@@ -567,6 +567,14 @@ From level 10, hostile soldiers check their current HP and psi points during the
 | Psi user at or below 50% of maximum psi points with a visible target | Use a Psi Booster, or a Spirit Potion if the booster is unavailable. The threshold uses current psi points, independent of psi reserves. |
 
 The game checks inventory, AP, cooldowns and item restrictions and executes each action. The AI rechecks resources after each action and attempts each category (adrenaline, healing, psi) at most once per turn, including failed attempts. Other items retain their native rules.
+
+#### Grenades against groups
+
+From level 10, hostile soldiers reserve grenades for groups. They aim at the current visible primary target when at least one other visible hostile is within the grenade's radius. Plasma, Stingball and Chemhaze reach two tiles; the other grenades reach three. Enemies in stasis do not count. The soldier keeps the target selected by the game or `RandomEnemyTargeting`.
+
+**EMP comes first**, even if the primary target has no charged shield or energy weapon. The soldier then checks Molotov, Frag, HE, Plasma, Nail Bomb, Stingball, Cryogas, Toxic Gas, Chemhaze, Psimorphic Biocide and Herbicide Gas, in that order. **Flashbang comes last** and can be used even with more than 30 AP remaining.
+
+The soldier tries the first safe, usable grenade in this order without a random decision to pass. Only equipped quick-slot items qualify. The game checks AP, cooldowns, range, obstructions and friendly fire and handles accuracy, scatter and item consumption. The soldier rechecks the target, group and safety before queuing the throw. These rules work with combos and ability distribution turned off.
 
 #### Combat combos
 
