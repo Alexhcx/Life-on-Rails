@@ -8,9 +8,9 @@ namespace AdvancedTatics
     {
         public string Id { get { return "advancedTatics"; } }
         public string Name { get { return "Advanced Tactics"; } }
-        public string Version { get { return "1.7.0"; } }
+        public string Version { get { return "1.8.0"; } }
         public string Author { get { return "CustomMod"; } }
-        public string Description { get { return "Manages soldier ammunition and gives hostile soldiers level-based attacks, combos and item priorities."; } }
+        public string Description { get { return "Lets critically injured enemies seek cover and manages soldier ammunition, attacks, combos and items."; } }
 
         private static SoldierApi _api;
         private static TacticsConfig _config;
@@ -61,6 +61,8 @@ namespace AdvancedTatics
             var api = new SoldierApi(context.GameApi);
             try { api.ResolveConsumables(); }
             catch (Exception ex) { _logger.Warn("Consumable priorities unavailable: " + ex.GetBaseException()); }
+            try { api.ResolveSurvival(_logger); }
+            catch (Exception ex) { _logger.Warn("Survival retreat unavailable: " + ex.GetBaseException()); }
             try { api.ResolveGrenades(); }
             catch (Exception ex) { _logger.Warn("Grenade priorities unavailable: " + ex.GetBaseException()); }
             if (_config.EnableCombos)
@@ -90,15 +92,18 @@ namespace AdvancedTatics
             _api = null;
         }
 
-        private static void StartStep(object __instance, out Decision __state)
+        private static bool StartStep(object __instance, out Decision __state, ref bool __result)
         {
             __state = _decision;
             _decision = null;
             try
             {
-                if (_api != null && _api.IsSoldierStep(__instance)) _decision = new Decision { Tactic = __instance };
+                if (_api == null) return true;
+                if (_api.HandleRetreat(__instance, ref __result)) return false;
+                if (_api.IsSoldierStep(__instance)) _decision = new Decision { Tactic = __instance };
             }
             catch (Exception ex) { Warn(ex); }
+            return true;
         }
 
         private static void FinishStep(Decision __state) { _decision = __state; }

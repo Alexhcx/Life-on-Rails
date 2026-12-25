@@ -8,7 +8,10 @@ namespace AdvancedTatics
 {
     internal sealed partial class SoldierApi
     {
-        private sealed class RearApproach
+        private CombatMovement _movementApi;
+        private CombatMovement Movement { get { return _movementApi ?? (_movementApi = new CombatMovement(this)); } }
+
+        private sealed partial class CombatMovement
         {
             private readonly UnderrailGameApi _game;
             private readonly MethodInfo _entity, _position, _facing, _vector, _angle, _behind, _detect, _detection;
@@ -17,7 +20,7 @@ namespace AdvancedTatics
             private readonly ConstructorInfo _location;
             private readonly Type _set, _costs, _settings;
 
-            internal RearApproach(SoldierApi api)
+            internal CombatMovement(SoldierApi api)
             {
                 _game = api._game;
                 Type entity = api.Native("c5x"), body = api.Native("b0b"), area = api.Native("aud");
@@ -104,20 +107,14 @@ namespace AdvancedTatics
                 object actor = Entity(eval.AttackerAmc), victim = Entity(target.TargetAmc);
                 object area = _game.Companion.GetEntityArea(actor);
                 if (area == null || area != _game.Companion.GetEntityArea(victim)) return null;
-                movement = _moveValue.GetValue(_movement.GetValue(actor));
-                if (movement == null) return null;
                 object controlled = Method(eval.AiProps.GetType(), "get_Item", typeof(string))
                     .Invoke(eval.AiProps, new object[] { "ControlledTiles" });
                 if (controlled == null) return null;
                 object id = _areaId.Invoke(area, null);
-                object origin = _point.Invoke(null, new[] { _position.Invoke(actor, null) });
+                object origin;
+                var balances = ReachableTiles(actor, area, id, mp, out movement, out origin);
+                if (balances == null) return null;
                 object destination = _point.Invoke(null, new[] { _position.Invoke(victim, null) });
-                object settings = Activator.CreateInstance(_settings, true);
-                _sizeX.SetValue(settings, _width.Invoke(null, new[] { actor }));
-                _sizeY.SetValue(settings, _height.Invoke(null, new[] { actor }));
-                var balances = (IDictionary)Activator.CreateInstance(_costs);
-                _reachable.Invoke(null, new object[] { movement, Activator.CreateInstance(_set), balances,
-                    id, area, origin, origin, 8, mp, settings, false });
                 int best = -1;
                 object result = null;
                 foreach (DictionaryEntry entry in balances)
@@ -133,6 +130,22 @@ namespace AdvancedTatics
                     result = _tile.Invoke(area, new[] { point });
                 }
                 return result;
+            }
+
+            private IDictionary ReachableTiles(object actor, object area, object id, int budget,
+                out object movement, out object origin)
+            {
+                origin = _point.Invoke(null, new[] { _position.Invoke(actor, null) });
+                object accessor = _movement.GetValue(actor);
+                movement = accessor == null ? null : _moveValue.GetValue(accessor);
+                if (movement == null) return null;
+                object settings = Activator.CreateInstance(_settings, true);
+                _sizeX.SetValue(settings, _width.Invoke(null, new[] { actor }));
+                _sizeY.SetValue(settings, _height.Invoke(null, new[] { actor }));
+                var balances = (IDictionary)Activator.CreateInstance(_costs);
+                _reachable.Invoke(null, new object[] { movement, Activator.CreateInstance(_set), balances,
+                    id, area, origin, origin, Math.Max(8, budget / 10), budget, settings, false });
+                return balances;
             }
         }
     }

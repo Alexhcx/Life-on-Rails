@@ -36,7 +36,7 @@ namespace AdvancedTatics
             internal readonly FieldInfo Combat, AP, MP, Frozen, Incapacitated, Immobile, PsiSelector, UtilitySelector;
             internal readonly ConstructorInfo Preview, Selector;
             internal readonly Type EntryType;
-            internal readonly RearApproach Rear;
+            internal readonly CombatMovement Rear;
 
             internal sealed class Skill
             {
@@ -88,7 +88,7 @@ namespace AdvancedTatics
                 Immobile = Field(status, "b");
                 PsiSelector = Field(api._soldier, "e");
                 UtilitySelector = Field(api._soldier, "a");
-                Rear = new RearApproach(api);
+                Rear = api.Movement;
 
                 Add("RapidFire", "uw");
                 Add("PointShot", "d5j");

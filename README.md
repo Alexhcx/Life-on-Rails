@@ -6,7 +6,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 - `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailHumanCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
-- `src/Modules/advancedTatics/` -> Manages ammunition for allied and hostile soldiers. Hostile soldiers also gain level-based combat actions, grenade and consumable priorities, and eight combat combos.
+- `src/Modules/advancedTatics/` -> Lets critically injured enemies seek cover and manages ammunition for allied and hostile soldiers. Hostile soldiers also gain level-based combat actions, grenade and consumable priorities, and eight combat combos.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/CompanionHud/` -> A smaller native portrait, resource bars and status effects below the player HUD for the current follower.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
@@ -523,9 +523,20 @@ Configuration file (auto-generated at `UnderrailMods/Modules/CompanionHud/config
 
 ### 7. `advancedTatics`
 
-Hostile NPCs using the native `humanSoldier` tactic gain extra combat options from level 10. The module checks the active weapon during both selection and execution. It leaves the character's saved abilities, feats, gear and psi powers intact. Switching weapons updates the available actions. The module works independently of `RandomEnemyTargeting` and keeps the current primary target.
+The module works independently of `RandomEnemyTargeting` and keeps the current primary target. It leaves the character's saved abilities, feats, gear and psi powers intact.
+
+#### Survival retreat
+
+At the start of their turn, mobile enemies at **15% HP or less** try to take cover for that turn if they have no usable combat consumables. This applies at every level, including creatures and other enemies outside `humanSoldier`. It excludes the player, allies, passive characters, vehicle occupants and enemies unable to move normally.
+
+- The AI checks healing items, combat drugs, applicable status treatments and psi recovery for low-psi users. Native AP costs, cooldowns and item restrictions determine availability. Ammunition and grenades are separate from this check.
+- The enemy looks for a reachable tile outside the sight of all visible opponents. If none is available, it minimizes how many can see it, then increases its distance from the nearest one. The search uses up to 120 points of available MP and AP. The game handles pathfinding and movement costs.
+- An enemy already out of sight holds its position. A successful retreat ends the current turn. If there is no better tile or the move fails, the AI can continue its normal actions.
+- Normal tactics resume on the next turn even if HP remains critical. During the same combat, the enemy can retreat again after starting a turn above 15% HP and later dropping back to the threshold. The retreat adds no fear, invisibility or protection against pursuit.
 
 #### Reloading and switching weapons
+
+Hostile NPCs using `humanSoldier` gain extra combat options from level 10. The module checks the active weapon during both selection and execution. Switching weapons updates the available actions.
 
 During turn-based combat, allied and hostile NPCs using `humanSoldier` manage ammunition at every level. This includes Vance in aggressive mode. The player and passive companions are excluded. These rules work with combos and ability distribution disabled.
 
@@ -589,7 +600,7 @@ The soldier tries the first safe, usable grenade in this order without a random 
 
 #### Combat combos
 
-Levels 1–9 keep their original attack choices with the ammunition rules above. Levels 10–14 use individual actions and situational shot priorities. At levels 15–19, soldiers can start a simple sequence and check the remaining AP after the opener. From level 20, they budget AP for both attacks before starting a pair. Level 25 adds movement behind the target. Below level 30 a soldier attempts one combo per turn. At level 30 and above, the soldier can attempt multiple compatible sequences with different opening actions while resources last.
+Levels 1–9 keep their original attack choices with the survival and ammunition rules above. Levels 10–14 use individual actions and situational shot priorities. At levels 15–19, soldiers can start a simple sequence and check the remaining AP after the opener. From level 20, they budget AP for both attacks before starting a pair. Level 25 adds movement behind the target. Below level 30 a soldier attempts one combo per turn. At level 30 and above, the soldier can attempt multiple compatible sequences with different opening actions while resources last.
 
 | Minimum level | Profile | Sequence and conditions |
 |---:|---|---|
