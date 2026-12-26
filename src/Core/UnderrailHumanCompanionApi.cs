@@ -40,7 +40,10 @@ namespace UnderrailModFramework
         // Harmony hook targets
         public MethodInfo EvhUpdateTitleMethod { get; private set; }       // evh::b()
         public MethodInfo EvhItemMouseClickMethod { get; private set; }    // evh::d(object, b25)
+        public MethodInfo OpenPlayerInventoryMethod { get; private set; }  // dka::alv()
         public MethodInfo ClosePlayerInventoryMethod { get; private set; } // dka::alw()
+        public MethodInfo CloseConflictingWindowsMethod { get; private set; } // dka::c()
+        public MethodInfo EscapeWindowMethod { get; private set; }         // dka::e()
         public MethodInfo SaveGameMethod { get; private set; }             // d6f::arg(string, bool, bool)
         public MethodInfo RecalcCarryWeightMethod { get; private set; }   // efk::k()
 
@@ -132,7 +135,9 @@ namespace UnderrailModFramework
         private MethodInfo _getUiServiceMethod;        // bpo::GetService<ps>() -> dka
         private MethodInfo _dkaCloseOverlaysMethod;    // dka::d()
         private MethodInfo _dkaGetRootUiMethod;        // dka::ac() -> ci3
-        private MethodInfo _dkaOpenPlayerInvMethod;    // dka::alv()
+        private FieldInfo _playerInventoryController;  // dka::h (b59)
+        private MethodInfo _inventoryOpenMethod;       // b59::a(object, bool, bool)
+        private MethodInfo _inventoryIsOpenMethod;     // b59::j()
         private ConstructorInfo _evhCtor;              // evh::.ctor(efk)
         private FieldInfo _evhOwnerCharField;          // evh::k (efk)
         private FieldInfo _evhGearPanelField;          // evh::b (bts)
@@ -388,8 +393,18 @@ namespace UnderrailModFramework
 
                 _dkaGetRootUiMethod = dkaType.GetMethod("ac", any, null, Type.EmptyTypes, null);
                 _dkaCloseOverlaysMethod = dkaType.GetMethod("d", any, null, Type.EmptyTypes, null);
-                _dkaOpenPlayerInvMethod = dkaType.GetMethod("alv", any, null, Type.EmptyTypes, null);
+                OpenPlayerInventoryMethod = dkaType.GetMethod("alv", any, null, Type.EmptyTypes, null);
                 ClosePlayerInventoryMethod = dkaType.GetMethod("alw", any, null, Type.EmptyTypes, null);
+                CloseConflictingWindowsMethod = dkaType.GetMethod("c", any, null, Type.EmptyTypes, null);
+                EscapeWindowMethod = dkaType.GetMethod("e", any, null, Type.EmptyTypes, null);
+                _playerInventoryController = dkaType.GetField("h", any);
+                if (_playerInventoryController != null)
+                {
+                    Type controller = _playerInventoryController.FieldType;
+                    _inventoryOpenMethod = controller.GetMethod("a", anyFlat, null,
+                        new[] { typeof(object), typeof(bool), typeof(bool) }, null);
+                    _inventoryIsOpenMethod = controller.GetMethod("j", anyFlat, null, Type.EmptyTypes, null);
+                }
 
                 _evhCtor = evhType.GetConstructor(any, null, new[] { efkType }, null);
                 _evhOwnerCharField = evhType.GetField("k", any);
@@ -431,8 +446,12 @@ namespace UnderrailModFramework
                     _getUiServiceMethod != null &&
                     _dkaCloseOverlaysMethod != null &&
                     _dkaGetRootUiMethod != null &&
-                    _dkaOpenPlayerInvMethod != null &&
-                    ClosePlayerInventoryMethod != null &&
+                    OpenPlayerInventoryMethod != null &&
+                    CloseConflictingWindowsMethod != null &&
+                    EscapeWindowMethod != null &&
+                    _inventoryOpenMethod != null &&
+                    _inventoryIsOpenMethod != null &&
+                    _euzIsActiveMethod != null &&
                     _evhCtor != null &&
                     _evhOwnerCharField != null &&
                     _euzAddChildMethod != null &&
@@ -1004,6 +1023,34 @@ namespace UnderrailModFramework
         // Native Side-by-Side Equipment & Inventory UI (evh + ci3)
         // =====================================================================
 
+        public bool IsPlayerInventoryOpen(object ui)
+        {
+            if (!HasEquipmentUiApi || ui == null) return false;
+            object controller = _playerInventoryController.GetValue(ui);
+            return controller != null && (bool)_inventoryIsOpenMethod.Invoke(controller, null);
+        }
+
+        public bool OpenPairedPlayerInventory(object ui)
+        {
+            if (!HasEquipmentUiApi || ui == null) return false;
+            object controller = _playerInventoryController.GetValue(ui);
+            if (controller == null) return false;
+            if ((bool)_inventoryIsOpenMethod.Invoke(controller, null)) return true;
+
+            // Like dka::amw, open the paired inventory even if the dialogue still disables
+            // the HUD button. Keep the inventory sound since we have no second controller.
+            try
+            {
+                _inventoryOpenMethod.Invoke(controller, new object[] { null, true, false });
+                return (bool)_inventoryIsOpenMethod.Invoke(controller, null);
+            }
+            catch (Exception ex)
+            {
+                _logger.Error("Failed to open the player's inventory alongside companion gear: " + ex);
+                return false;
+            }
+        }
+
         public bool OpenCompanionEquipmentWindow(object companionEfk, string customTitlePrefix)
         {
             if (!HasEquipmentUiApi || companionEfk == null) return false;
@@ -1017,9 +1064,12 @@ namespace UnderrailModFramework
                 object ci3 = _dkaGetRootUiMethod.Invoke(dka, null);
                 if (ci3 == null) return false;
 
-                // Match the native container flow: dismiss the dialogue before opening either inventory.
                 _dkaCloseOverlaysMethod.Invoke(dka, null);
-                _dkaOpenPlayerInvMethod.Invoke(dka, null);
+                if (!OpenPairedPlayerInventory(dka))
+                {
+                    _logger.Warn("Player inventory did not open; skipping the companion equipment window.");
+                    return false;
+                }
 
                 object evh = _evhCtor.Invoke(new[] { companionEfk });
                 if (evh == null) return false;
