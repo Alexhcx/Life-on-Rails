@@ -165,7 +165,7 @@ namespace AdvancedTatics
 
         private sealed partial class CombatMovement
         {
-            private MethodInfo _view, _scan, _seen, _distanceTo, _sightRange, _center;
+            private MethodInfo _view, _scan, _seen, _sightRange, _center;
             private ConstructorInfo _fieldOfView;
 
             internal void ResolveSight(SoldierApi api)
@@ -173,7 +173,6 @@ namespace AdvancedTatics
                 _view = Method(api.Native("bm6"), "d");
                 _scan = Method(_view.ReturnType, "j");
                 _seen = Method(_view.ReturnType, "f");
-                _distanceTo = Method(api.Native("bnx"), "a", _point.ReturnType, api.Native("b0b"));
                 _sightRange = Method(api.Native("efk"), "ay");
                 _center = api._center;
                 _fieldOfView = _view.ReturnType.GetConstructor(Instance, null, new[] {

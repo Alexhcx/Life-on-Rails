@@ -8,9 +8,9 @@ namespace AdvancedTatics
     {
         public string Id { get { return "advancedTatics"; } }
         public string Name { get { return "Advanced Tactics"; } }
-        public string Version { get { return "1.8.0"; } }
+        public string Version { get { return "1.9.0"; } }
         public string Author { get { return "CustomMod"; } }
-        public string Description { get { return "Lets critically injured enemies seek cover and manages soldier ammunition, attacks, combos and items."; } }
+        public string Description { get { return "Lets enemies spread out after combat actions or seek cover when critically injured. Manages soldier ammunition, attacks, combos and items."; } }
 
         private static SoldierApi _api;
         private static TacticsConfig _config;
@@ -71,6 +71,8 @@ namespace AdvancedTatics
                 catch (Exception ex) { _logger.Warn("Combos unavailable: " + ex.GetBaseException()); }
             }
             Type patch = typeof(AdvancedTaticsModule);
+            try { api.InstallSpacing(context.Harmony); }
+            catch (Exception ex) { _logger.Warn("Enemy spacing unavailable: " + ex.GetBaseException()); }
             try
             {
                 api.ResolveAmmo();
@@ -100,6 +102,11 @@ namespace AdvancedTatics
             {
                 if (_api == null) return true;
                 if (_api.HandleRetreat(__instance, ref __result)) return false;
+                if (_api.HandleSpacing(__instance))
+                {
+                    __result = false;
+                    return false;
+                }
                 if (_api.IsSoldierStep(__instance)) _decision = new Decision { Tactic = __instance };
             }
             catch (Exception ex) { Warn(ex); }
@@ -107,6 +114,16 @@ namespace AdvancedTatics
         }
 
         private static void FinishStep(Decision __state) { _decision = __state; }
+
+        private static bool CheckSpacingPath(object __instance)
+        {
+            return _api == null || _api.Spacing == null || _api.Spacing.AllowPath(__instance);
+        }
+
+        private static void LimitSpacingCost(object __instance, ref float __3)
+        {
+            if (_api != null && _api.Spacing != null) _api.Spacing.LimitCost(__instance, ref __3);
+        }
 
         private static void CheckGrant(object __instance, Type __0, ref bool __result)
         {

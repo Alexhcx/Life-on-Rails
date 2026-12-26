@@ -6,7 +6,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 - `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailHumanCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
-- `src/Modules/advancedTatics/` -> Lets critically injured enemies seek cover and manages ammunition for allied and hostile soldiers. Hostile soldiers also gain level-based combat actions, grenade and consumable priorities, and eight combat combos.
+- `src/Modules/advancedTatics/` -> Lets enemies spread out at the end of their turn and seek cover when critically injured. Manages ammunition for allied and hostile soldiers. Hostile soldiers also gain level-based combat actions, grenade and consumable priorities, and eight combat combos.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/CompanionHud/` -> A smaller native portrait, resource bars and status effects below the player HUD for the current follower.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
@@ -524,6 +524,14 @@ Configuration file (auto-generated at `UnderrailMods/Modules/CompanionHud/config
 ### 7. `advancedTatics`
 
 The module works independently of `RandomEnemyTargeting` and keeps the current primary target. It leaves the character's saved abilities, feats, gear and psi powers intact.
+
+#### Enemy spacing
+
+After the AI finishes its normal actions, a mobile enemy **less than three tiles** from an ally tries to spread out once before ending its turn. Attacks take priority. The enemy reserves no points for spacing and uses **only leftover movement points (MP)**. It never spends action points (AP) or activates Sprint for this move.
+
+- The same rule applies at every level and across factions. The enemy considers living combatants in the same area who belong to its faction or have an Allied relationship with it. The player and friendly NPCs receive no extra movement.
+- The enemy looks for the cheapest reachable tile at least three tiles from every ally, searching within 40 available MP. If it cannot reach that distance, it tries to increase the distance to its nearest ally. It stays put if no tile improves its position.
+- The game calculates the route. The mod checks the actual walking distance, including diagonal steps, and rejects routes that exceed the remaining MP or require interactions. An interrupted move ends the attempt for that turn.
 
 #### Survival retreat
 
