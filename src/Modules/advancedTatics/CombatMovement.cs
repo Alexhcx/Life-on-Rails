@@ -15,7 +15,7 @@ namespace AdvancedTatics
         {
             private readonly UnderrailGameApi _game;
             private readonly MethodInfo _entity, _position, _facing, _vector, _angle, _behind, _detect, _detection;
-            private readonly MethodInfo _point, _tileVector, _areaId, _tile, _move, _reachable, _width, _height, _contains;
+            private readonly MethodInfo _point, _tileVector, _areaId, _tile, _move, _reachable, _width, _height, _contains, _distanceTo;
             private readonly FieldInfo _ai, _aiValue, _movement, _moveValue, _sizeX, _sizeY, _x, _y;
             private readonly ConstructorInfo _location;
             private readonly Type _set, _costs, _settings;
@@ -40,6 +40,7 @@ namespace AdvancedTatics
                 _moveValue = Field(_movement.FieldType, "b");
                 _point = Method(api.Native("d6e"), "a", _position.ReturnType);
                 Type point = _point.ReturnType;
+                _distanceTo = Method(api.Native("bnx"), "a", point, body);
                 _x = Field(point, "X");
                 _y = Field(point, "Y");
                 _tileVector = Method(api.Native("bfb"), "b", point);
@@ -61,7 +62,7 @@ namespace AdvancedTatics
             }
 
             private object Entity(object aspect) { return _entity.Invoke(aspect, null); }
-            private object Position(object entity) { return _vector.Invoke(null, new[] { _position.Invoke(entity, null) }); }
+            internal object Position(object entity) { return _vector.Invoke(null, new[] { _position.Invoke(entity, null) }); }
 
             internal bool Undetected(AiTargetEvaluation eval, AiTargetCandidate target)
             {
