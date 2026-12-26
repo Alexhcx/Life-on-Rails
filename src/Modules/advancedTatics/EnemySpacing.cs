@@ -18,6 +18,8 @@ namespace AdvancedTatics
                 throw new InvalidOperationException("Missing combat turn checks.");
             var spacing = new EnemySpacing(this);
             Type move = Native("em1"), vector = _center.ReturnType;
+            harmony.Patch(Method(Native("e1k"), "avf"),
+                prefix: new HarmonyMethod(typeof(AdvancedTaticsModule), "OnTacticReset"));
             harmony.Patch(Method(move, "a"), prefix: new HarmonyMethod(typeof(AdvancedTaticsModule), "CheckSpacingPath"));
             harmony.Patch(Method(move, "hj", Native("b0b"), vector, vector, typeof(float)),
                 prefix: new HarmonyMethod(typeof(AdvancedTaticsModule), "LimitSpacingCost"));
@@ -107,9 +109,11 @@ namespace AdvancedTatics
 
                 double mp = (double)_mp.GetValue(combatant);
                 if (mp < 10 || game.Xp.IsPlayerCharacter(character) || game.IsCharacterDead(character) ||
-                    game.IsCharacterPassive(character) || !game.Ai.IsCharacterAspectHostileToPlayer(actor) ||
+                    game.IsCharacterPassive(character) ||
                     !(bool)_mobile.Invoke(character, null) || (bool)_frozen.GetValue(_api._status.Invoke(character, null)) ||
                     companion.IsCharacterFeared(character) || companion.IsCharacterInVehicle(character)) return false;
+                Role role = _api.CombatRole(actor, character);
+                if (role == Role.None || (role == Role.Dog && _api.DogInMelee(tactic, character))) return false;
                 object entity = _api._entity.Invoke(actor, null);
                 if (entity == null || companion.IsEntityExecutingAction(entity)) return false;
                 object area = companion.GetEntityArea(entity);
@@ -138,6 +142,7 @@ namespace AdvancedTatics
                 _turns.Remove(combatant);
                 _turns.Add(combatant, state);
                 _moves.Add(action, state);
+                if (role != Role.Enemy) _api.TrackFollowerMove(tactic, actor, role, action);
                 // Register before submitting the action so even immediate path callbacks are guarded.
                 _queue.Invoke(queue, new[] { action, _priority, true, false });
                 return true;
@@ -147,10 +152,11 @@ namespace AdvancedTatics
             // distance travelled, and its asynchronous path can include detours.
             internal bool AllowPath(object action)
             {
-                State state;
-                if (!_moves.TryGetValue(action, out state)) return true;
                 try
                 {
+                    if (!_api.AllowFollowerPath(action)) return Stop(action);
+                    State state;
+                    if (!_moves.TryGetValue(action, out state)) return true;
                     if (_active.Invoke(state.Combat, null) != state.Combatant ||
                         (Guid)_turn.Invoke(state.Combat, null) != state.Turn) return Stop(action);
                     var steps = (IList)_steps.Invoke(_path.GetValue(action), null);
@@ -173,6 +179,12 @@ namespace AdvancedTatics
                     return true;
                 }
                 catch { return Stop(action); }
+            }
+
+            internal void Cancel(object action)
+            {
+                if (Convert.ToInt32(_status.Invoke(action, null)) == 1)
+                    _cancel.Invoke(action, null);
             }
 
             private bool Stop(object action)

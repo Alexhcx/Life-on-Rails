@@ -169,8 +169,7 @@ namespace AdvancedTatics
 
             private bool Active()
             {
-                int level;
-                object actor = _api.EligibleCharacter(_owner, out level), turn;
+                object actor = _api.EligibleCharacter(_owner), turn;
                 return actor != null && _api._game.Companion.IsCharactersActiveCombatTurn(actor, out turn);
             }
 
@@ -207,6 +206,19 @@ namespace AdvancedTatics
 
             private bool CanThrow(AiTargetEvaluation eval, object target, GrenadeApi.Kind kind)
             {
+                // The native safety check can skip allies outside the target's
+                // sight. Always protect the player and Vance with its one-tile margin.
+                var game = _api._game;
+                if (string.Equals(game.GetCharacterFactionId(eval.AttackerEfk), game.PlayerFactionId,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    object player = game.Companion.GetPlayerEntity();
+                    object center = _api._entity.Invoke(target, null);
+                    object thrower = _api._entity.Invoke(eval.AttackerAmc, null);
+                    if (player == null || center == null || thrower == null ||
+                        (double)_api._distance.Invoke(null, new[] { player, center }) <= kind.Radius + 1 ||
+                        (double)_api._distance.Invoke(null, new[] { thrower, center }) <= kind.Radius + 1) return false;
+                }
                 object victim = _api._game.GetCharacterFromAspect(target);
                 if ((kind == _g.Flashbang || kind == _g.Stingball) &&
                     (bool)_g.HasFlag.Invoke(victim, new[] { _g.Mechanical })) return false;
