@@ -12,7 +12,7 @@ namespace GunslingerAlly
         private const string CompanionId = "gunslingerAlly";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Gunslinger Ally"; } }
-        public string Version { get { return "1.7.1"; } }
+        public string Version { get { return "1.7.2"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -269,11 +269,20 @@ namespace GunslingerAlly
                     prefix: new HarmonyMethod(moduleType, "OnEvhItemMouseClickPrefix"));
             }
 
-            if (hc.ClosePlayerInventoryMethod != null)
+            if (hc.HasEquipmentUiApi)
             {
+                // Both the hotkey and the HUD button call alv/alw. Only a panel switch
+                // or Escape should close the companion, not toggling the player's window.
                 context.Harmony.Patch(
-                    hc.ClosePlayerInventoryMethod,
-                    postfix: new HarmonyMethod(moduleType, "OnClosePlayerInventoryPostfix"));
+                    hc.OpenPlayerInventoryMethod,
+                    prefix: new HarmonyMethod(moduleType, "OnOpenPlayerInventoryPrefix"));
+                context.Harmony.Patch(
+                    hc.CloseConflictingWindowsMethod,
+                    postfix: new HarmonyMethod(moduleType, "OnCloseConflictingWindowsPostfix"));
+                context.Harmony.Patch(
+                    hc.EscapeWindowMethod,
+                    prefix: new HarmonyMethod(moduleType, "OnEscapeWindowPrefix"),
+                    postfix: new HarmonyMethod(moduleType, "OnCloseConflictingWindowsPostfix"));
             }
 
             context.Logger.Info(string.Format(
@@ -1752,14 +1761,37 @@ namespace GunslingerAlly
             return true;
         }
 
-        private static void OnClosePlayerInventoryPostfix()
+        private static bool OnOpenPlayerInventoryPrefix(object __instance)
         {
-            try
+            if (_context == null) return true;
+            UnderrailHumanCompanionApi hc = _context.GameApi.HumanCompanion;
+            if (hc.ActiveCompanionWindow == null) return true;
+
+            // The normal open path first closes conflicting windows, including inventory.
+            if (!hc.OpenPairedPlayerInventory(__instance))
             {
-                if (_context == null || _config == null) return;
-                _context.GameApi.HumanCompanion.CloseCompanionEquipmentWindow();
+                _context.Logger.Warn("Could not reopen the player inventory alongside companion gear.");
             }
-            catch { }
+            return false;
+        }
+
+        private static bool OnEscapeWindowPrefix(object __instance)
+        {
+            if (_context == null) return true;
+            UnderrailHumanCompanionApi hc = _context.GameApi.HumanCompanion;
+            if (hc.ActiveCompanionWindow == null || hc.IsPlayerInventoryOpen(__instance)) return true;
+
+            // With only companion gear left, Escape would otherwise open the pause menu.
+            hc.CloseCompanionEquipmentWindow();
+            return false;
+        }
+
+        private static void OnCloseConflictingWindowsPostfix(object __instance)
+        {
+            if (_context == null) return;
+            UnderrailHumanCompanionApi hc = _context.GameApi.HumanCompanion;
+            if (hc.ActiveCompanionWindow != null && !hc.IsPlayerInventoryOpen(__instance))
+                hc.CloseCompanionEquipmentWindow();
         }
 
         private static bool OnItemTransferPrefix(object __0, object __1, object __2, ref bool __result)
