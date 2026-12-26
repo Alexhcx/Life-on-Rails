@@ -147,8 +147,7 @@ namespace AdvancedTatics
 
             private Supply Select(AdvancedTaticsModule.Decision decision)
             {
-                int level;
-                object character = _soldierApi.EligibleCharacter(_owner, out level), turn;
+                object character = _soldierApi.EligibleCharacter(_owner), turn;
                 var game = _soldierApi._game;
                 if (character == null || !game.Companion.IsCharactersActiveCombatTurn(character, out turn))
                     return Supply.Vanilla;

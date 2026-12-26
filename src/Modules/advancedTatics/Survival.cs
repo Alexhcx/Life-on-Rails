@@ -148,8 +148,12 @@ namespace AdvancedTatics
                 if (state.Combatant != combatant || hp > max * 0.15f) state.Spent = false;
                 state.Combatant = combatant;
                 if (state.Spent || max <= 0 || hp <= 0 || hp > max * 0.15f ||
-                    !game.Ai.IsCharacterAspectHostileToPlayer(actor) || companion.IsCharacterIncapacitated(character) ||
+                    companion.IsCharacterIncapacitated(character) ||
                     companion.IsCharacterFeared(character) || companion.IsCharacterInVehicle(character)) return;
+                Role role = _api.CombatRole(actor, character);
+                // Rex already has his own panic response. Vance needs the recall
+                // hook and path guard before he can start an autonomous retreat.
+                if (role != Role.Enemy && (role != Role.Gunslinger || _api.Spacing == null)) return;
                 object status = _api._status.Invoke(character, null);
                 if ((bool)_immobile.GetValue(status) || (bool)_frozen.GetValue(status) ||
                     (bool)_api._stasis.GetValue(status) || companion.IsEntityExecutingAction(_api._entity.Invoke(actor, null))) return;
@@ -159,6 +163,8 @@ namespace AdvancedTatics
                 var eval = game.Ai.EvaluateTargetsForNode(node);
                 if (eval == null || eval.AttackerEfk != character) return;
                 state.Move = _movement.SeekCover(eval, budget, out state.Holding);
+                if (state.Move != null && role == Role.Gunslinger)
+                    _api.TrackFollowerMove(tactic, actor, role, state.Move);
                 state.Spent = state.Holding || state.Move != null;
             }
         }

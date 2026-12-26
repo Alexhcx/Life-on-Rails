@@ -319,7 +319,7 @@ namespace AdvancedTatics
                     _soldierApi._game.Companion.IsCharacterInStealth(f.Plan.Character) || !Can(f, "Stealth")) return false;
                 // Snipe's normal predicate requires active stealth. Preview only its cost
                 // and cooldown until the aura succeeds; never toggle a character flag.
-                if (!_config.EnableAbilityDistribution &&
+                if (!f.Plan.AllowGrants &&
                     !(bool)_api.Has.Invoke(f.Plan.Attacks, new object[] { _api.Skills["Snipe"].Capability })) return false;
                 return _api.Cooldown.Invoke(Ability("Snipe"), new[] { f.Context }) == null &&
                     f.AP >= Cost(f, "Stealth") + Cost(f, "Snipe");

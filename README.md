@@ -6,7 +6,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 
 - `src/Core/` -> `UnderrailModFramework.dll`: `IUnderrailModule` contract, JSON configuration utilities, file logger, `UnderrailGameApi`, `UnderrailCompanionApi`, `UnderrailHumanCompanionApi`, `UnderrailXpApi`, and `UnderrailAiApi` (centralized reflection bridge to Underrail's obfuscated internals).
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
-- `src/Modules/advancedTatics/` -> Lets enemies spread out at the end of their turn and seek cover when critically injured. Manages ammunition for allied and hostile soldiers. Hostile soldiers also gain level-based combat actions, grenade and consumable priorities, and eight combat combos.
+- `src/Modules/advancedTatics/` -> Improves combat movement for enemies and active companions, manages soldier ammunition, and adds weapon, grenade, consumable and combo decisions. Only hostile soldiers receive temporary abilities.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
 - `src/Modules/CompanionHud/` -> A smaller native portrait, resource bars and status effects below the player HUD for the current follower.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
@@ -525,26 +525,34 @@ Configuration file (auto-generated at `UnderrailMods/Modules/CompanionHud/config
 
 The module works independently of `RandomEnemyTargeting` and keeps the current primary target. It leaves the character's saved abilities, feats, gear and psi powers intact.
 
-#### Enemy spacing
+#### Active companions
 
-After the AI finishes its normal actions, a mobile enemy **less than three tiles** from an ally tries to spread out once before ending its turn. Attacks take priority. The enemy reserves no points for spacing and uses **only leftover movement points (MP)**. It never spends action points (AP) or activates Sprint for this move.
+These tactics apply to the active companion while following you in **Aggressive** mode in the same area. Waiting, dismissed, downed and passive companions are excluded. The retreat command (`K` by default) takes priority and cancels autonomous spacing or cover movement. Other friendly NPCs keep their existing behavior.
 
-- The same rule applies at every level and across factions. The enemy considers living combatants in the same area who belong to its faction or have an Allied relationship with it. The player and friendly NPCs receive no extra movement.
-- The enemy looks for the cheapest reachable tile at least three tiles from every ally, searching within 40 available MP. If it cannot reach that distance, it tries to increase the distance to its nearest ally. It stays put if no tile improves its position.
+- **Vance** manages ammunition, spreads out and can seek cover at any level. From level 10 he uses the soldier priorities below for compatible weapons, inventory consumables and equipped grenades. He checks your position and his own before selecting and throwing a grenade, allowing an extra tile beyond the blast radius. A throw can still scatter.
+- Vance uses only actions already available to him. With his default progression and a conventional pistol, he can chain Rapid Fire into Point Shot from level 15. His default build lacks Dirty Kick, so unlocking Execute alone does not enable the Dirty Kick combo. `EnableAbilityDistribution` and the minimum ability counts apply only to enemies.
+- **Rex** keeps his native attacks and skips spacing while a visible opponent is adjacent, including diagonally. His existing Panic Mode (25% HP by default) handles emergencies. He does not use the 15% cover rule or soldier abilities.
+
+#### Spacing
+
+After the AI finishes its normal actions, a mobile enemy or active companion **less than three tiles** from an ally tries to spread out once before ending its turn. Attacks take priority. The AI reserves no points for spacing and uses **only leftover movement points (MP)**. It never spends action points (AP) or activates Sprint for this move.
+
+- The same rule applies at every level and across factions. The AI considers living combatants in the same area who belong to its faction or have an Allied relationship with it. This includes the player when a companion moves.
+- The AI looks for the cheapest reachable tile at least three tiles from every ally, searching within 40 available MP. If it cannot reach that distance, it tries to increase the distance to its nearest ally. It stays put if no tile improves its position.
 - The game calculates the route. The mod checks the actual walking distance, including diagonal steps, and rejects routes that exceed the remaining MP or require interactions. An interrupted move ends the attempt for that turn.
 
 #### Survival retreat
 
-At the start of their turn, mobile enemies at **15% HP or less** try to take cover for that turn if they have no usable combat consumables. This applies at every level, including creatures and other enemies outside `humanSoldier`. It excludes the player, allies, passive characters, vehicle occupants and enemies unable to move normally.
+Mobile enemies and Vance try to take cover if they start their turn at **15% HP or less** with no usable combat consumables. This applies at every level, including creatures and other enemies outside `humanSoldier`. It excludes the player, other allies, passive characters, vehicle occupants and characters unable to move normally.
 
 - The AI checks healing items, combat drugs, applicable status treatments and psi recovery for low-psi users. Native AP costs, cooldowns and item restrictions determine availability. Ammunition and grenades are separate from this check.
-- The enemy looks for a reachable tile outside the sight of all visible opponents. If none is available, it minimizes how many can see it, then increases its distance from the nearest one. The search uses up to 120 points of available MP and AP. The game handles pathfinding and movement costs.
-- An enemy already out of sight holds its position. A successful retreat ends the current turn. If there is no better tile or the move fails, the AI can continue its normal actions.
-- Normal tactics resume on the next turn even if HP remains critical. During the same combat, the enemy can retreat again after starting a turn above 15% HP and later dropping back to the threshold. The retreat adds no fear, invisibility or protection against pursuit.
+- The AI looks for a reachable tile outside the sight of all visible opponents. If none is available, it minimizes how many can see it, then increases its distance from the nearest one. The search uses up to 120 points of available MP and AP. The game handles pathfinding and movement costs.
+- A character already out of sight holds position. A successful retreat ends the current turn. If there is no better tile or the move fails, the AI can continue its normal actions.
+- Normal tactics resume on the next turn even if HP remains critical. During the same combat, the character can retreat again after starting a turn above 15% HP and later dropping back to the threshold. The retreat adds no fear, invisibility or protection against pursuit.
 
 #### Reloading and switching weapons
 
-Hostile NPCs using `humanSoldier` gain extra combat options from level 10. The module checks the active weapon during both selection and execution. Switching weapons updates the available actions.
+Vance and hostile NPCs using `humanSoldier` use the weapon priorities from level 10. The module checks the active weapon during both selection and execution. Switching weapons updates the available actions.
 
 During turn-based combat, allied and hostile NPCs using `humanSoldier` manage ammunition at every level. This includes Vance in aggressive mode. The player and passive companions are excluded. These rules work with combos and ability distribution disabled.
 
@@ -557,7 +565,7 @@ During turn-based combat, allied and hostile NPCs using `humanSoldier` manage am
 
 **Expose Weakness** comes first when choosing a melee attack, ahead of new weapon combos. The soldier uses it as soon as the attack is available and the visible primary target is in reach, regardless of mechanical resistance. The attack must be known, supplied by gear or granted through the usual level-based distribution. During cooldown the soldier can use other attacks and combos.
 
-**Rapid Fire** is guaranteed for conventional firearm pistols, SMGs and assault rifles at level 10 or higher, even when the NPC already meets the minimum. It counts toward the minimum once. Energy and chemical pistols, sniper rifles, shotguns and heavy weapons never receive Rapid Fire from this module.
+With ability distribution enabled, **Rapid Fire** is guaranteed for hostile soldiers using conventional firearm pistols, SMGs and assault rifles at level 10 or higher, even when the NPC already meets the minimum. It counts toward the minimum once. Energy and chemical pistols, sniper rifles, shotguns and heavy weapons never receive Rapid Fire from this module.
 
 After the native Execute check, soldiers using conventional pistols, SMGs, assault rifles, sniper rifles or crossbows evaluate their visible primary target within weapon range:
 
@@ -587,7 +595,7 @@ Additional profiles cover sniper rifles, crossbows, sledgehammers, knives, sword
 
 #### Combat consumables
 
-From level 10, hostile soldiers check their current HP and psi points during their combat turn. These rules work independently of ability distribution and combos.
+From level 10, hostile soldiers and Vance check their current HP and psi points during their combat turn. These rules work independently of ability distribution and combos.
 
 | Condition | Decision |
 |---|---|
@@ -600,7 +608,7 @@ The game checks inventory, AP, cooldowns and item restrictions and executes each
 
 #### Grenades against groups
 
-From level 10, hostile soldiers reserve grenades for groups. They aim at the current visible primary target when at least one other visible hostile is within the grenade's radius. Plasma, Stingball and Chemhaze reach two tiles; the other grenades reach three. Enemies in stasis do not count. The soldier keeps the target selected by the game or `RandomEnemyTargeting`.
+From level 10, hostile soldiers and Vance reserve grenades for groups. They aim at the current visible primary target when at least one other visible hostile is within the grenade's radius. Plasma, Stingball and Chemhaze reach two tiles; the other grenades reach three. Enemies in stasis do not count. The soldier keeps the target selected by the game or `RandomEnemyTargeting`.
 
 **EMP comes first**, even if the primary target has no charged shield or energy weapon. The soldier then checks Molotov, Frag, HE, Plasma, Nail Bomb, Stingball, Cryogas, Toxic Gas, Chemhaze, Psimorphic Biocide and Herbicide Gas, in that order. **Flashbang comes last** and can be used even with more than 30 AP remaining.
 

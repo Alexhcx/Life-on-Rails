@@ -240,6 +240,7 @@ namespace AdvancedTatics
             internal object Character, Attacks, Abilities, Weapon, Definition;
             internal WeaponProfile Profile;
             internal int Level;
+            internal bool AllowGrants;
             internal readonly HashSet<Type> ExtraAttacks = new HashSet<Type>();
             internal readonly HashSet<Type> ExtraAbilities = new HashSet<Type>();
 
@@ -250,21 +251,32 @@ namespace AdvancedTatics
             }
         }
 
-        private object EligibleCharacter(object tactic, out int level)
+        private object EligibleCharacter(object tactic)
+        {
+            int level;
+            Role role;
+            return EligibleCharacter(tactic, out level, out role);
+        }
+
+        private object EligibleCharacter(object tactic, out int level, out Role role)
         {
             level = 0;
+            role = Role.None;
             object actor = _actor.Invoke(tactic, null);
             object character = _game.GetCharacterFromAspect(actor);
             if (character == null || _game.IsCharacterDead(character) || _game.IsCharacterPassive(character))
                 return null;
             level = (int)_level.Invoke(character, null);
-            return level >= 10 && _game.Ai.IsCharacterAspectHostileToPlayer(actor) ? character : null;
+            if (level < 10) return null;
+            role = CombatRole(actor, character);
+            return role == Role.Enemy || role == Role.Gunslinger ? character : null;
         }
 
         internal Plan BuildPlan(object tactic, TacticsConfig config)
         {
             int level;
-            object character = EligibleCharacter(tactic, out level);
+            Role role;
+            object character = EligibleCharacter(tactic, out level, out role);
             if (character == null) return null;
             object weapon = _weapon.Invoke(_stats.Invoke(character, null), null);
             if (weapon == null) return null;
@@ -275,9 +287,10 @@ namespace AdvancedTatics
 
             var plan = new Plan {
                 Character = character, Weapon = weapon, Definition = definition, Profile = profile, Level = level,
+                AllowGrants = role == Role.Enemy && config.EnableAbilityDistribution,
                 Attacks = _attacks.Invoke(character, null), Abilities = _abilities.Invoke(character, null)
             };
-            if (!config.EnableAbilityDistribution || profile == null) return plan;
+            if (!plan.AllowGrants || profile == null) return plan;
             var known = new HashSet<Type>();
             ReadKnown(plan.Attacks, known, false);
             int attacks = known.Count;
@@ -322,7 +335,7 @@ namespace AdvancedTatics
             return target;
         }
 
-        internal bool CanUseAttack(AdvancedTaticsModule.Decision decision, object node, TacticsConfig config)
+        internal bool CanUseAttack(AdvancedTaticsModule.Decision decision, object node)
         {
             Plan plan = decision.GetPlan();
             if (plan == null || plan.Profile == null) return false;
@@ -340,7 +353,7 @@ namespace AdvancedTatics
             float range = (float)_range.Invoke(plan.Definition, null);
             if (!point) return target.Distance <= (range == 0 ? 1.415d : range);
             if (target.Distance > range) return false;
-            if (config.EnableAbilityDistribution) plan.ExtraAttacks.Add(_types["PointShot"]);
+            if (plan.AllowGrants) plan.ExtraAttacks.Add(_types["PointShot"]);
             return (bool)_canPoint.Invoke(node, new[] { tactic });
         }
 

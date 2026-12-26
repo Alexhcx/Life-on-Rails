@@ -8,9 +8,9 @@ namespace AdvancedTatics
     {
         public string Id { get { return "advancedTatics"; } }
         public string Name { get { return "Advanced Tactics"; } }
-        public string Version { get { return "1.9.0"; } }
+        public string Version { get { return "1.10.0"; } }
         public string Author { get { return "CustomMod"; } }
-        public string Description { get { return "Lets enemies spread out after combat actions or seek cover when critically injured. Manages soldier ammunition, attacks, combos and items."; } }
+        public string Description { get { return "Improves combat movement for enemies and active companions. Manages soldier ammunition, attacks, combos and items."; } }
 
         private static SoldierApi _api;
         private static TacticsConfig _config;
@@ -85,7 +85,7 @@ namespace AdvancedTatics
                 context.Harmony.Patch(api.HasCapability, postfix: new HarmonyMethod(patch, "CheckGrant"));
             context.Harmony.Patch(api.CreateSoldier, postfix: new HarmonyMethod(patch, "OnSoldierCreated"));
             _api = api;
-            _logger.Info("Hostile soldier tactics enabled. Rapid Fire maximum distance: " + _config.RapidFireMaxDistance);
+            _logger.Info("Combat tactics enabled. Rapid Fire maximum distance: " + _config.RapidFireMaxDistance);
         }
 
         public void Unload()
@@ -115,6 +115,12 @@ namespace AdvancedTatics
 
         private static void FinishStep(Decision __state) { _decision = __state; }
 
+        private static void OnTacticReset(object __instance)
+        {
+            try { if (_api != null) _api.CancelFollowerMove(__instance); }
+            catch (Exception ex) { Warn(ex); }
+        }
+
         private static bool CheckSpacingPath(object __instance)
         {
             return _api == null || _api.Spacing == null || _api.Spacing.AllowPath(__instance);
@@ -131,9 +137,8 @@ namespace AdvancedTatics
             try
             {
                 SoldierApi.Plan plan = _decision.GetPlan();
-                if (plan != null && (plan.Grants(__instance, __0) ||
-                    (_config.EnableAbilityDistribution && _decision.ComboAction == __0 &&
-                     _api.IsActionList(plan, __instance, __0)))) __result = true;
+                if (plan != null && plan.AllowGrants && (plan.Grants(__instance, __0) ||
+                    (_decision.ComboAction == __0 && _api.IsActionList(plan, __instance, __0)))) __result = true;
             }
             catch (Exception ex) { Warn(ex); }
         }
@@ -162,7 +167,7 @@ namespace AdvancedTatics
         private static bool ChooseAttack(object tactic, object node)
         {
             if (_api == null || _decision == null || _decision.Tactic != tactic) return false;
-            try { return _api.CanUseAttack(_decision, node, _config); }
+            try { return _api.CanUseAttack(_decision, node); }
             catch (Exception ex) { Warn(ex); return false; }
         }
 
