@@ -11,7 +11,7 @@ namespace DogCompanion
         private const string CompanionId = "DogCompanion";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.11.1"; } }
+        public string Version { get { return "1.11.2"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -62,7 +62,7 @@ namespace DogCompanion
         private static DogCompanionConfig _config;
         private static CompanionStatsSnapshot _blueprintBaseline;
 
-        // Cached runtime state for zero-overhead AI tick stealth synchronization & combat survival
+        // Cached runtime state for level and stealth synchronization and combat survival
         private static object _activeDogAi;
         private static object _activeDogEfk;
         private static bool _dogFollowing;
@@ -130,7 +130,7 @@ namespace DogCompanion
                 comp.AiCreateBehaviorMethod,
                 postfix: new HarmonyMethod(typeof(DogCompanionModule), "OnAiCreateBehaviorPostfix"));
 
-            if (comp.HasStealthApi && comp.AiUpdateTickMethod != null)
+            if (comp.AiUpdateTickMethod != null)
             {
                 context.Harmony.Patch(
                     comp.AiUpdateTickMethod,
@@ -381,6 +381,9 @@ namespace DogCompanion
         private static void OnLoadGamePostfix()
         {
             _activeDogPackDcw = null;
+            _activeDogAi = null;
+            _activeDogEfk = null;
+            _lastSyncedPlayerStealth = null;
             EnsureDogForCurrentZone("LoadGame");
         }
 
@@ -665,6 +668,10 @@ namespace DogCompanion
                 return null;
             }
 
+            // The vanilla dog blueprint reapplies its definition on area activation.
+            // Keep the companion's stats and stripped inventory on this instance.
+            if (api.HumanCompanion.IsInitialized) api.HumanCompanion.RemoveBlueprintOverrides(dog);
+
             string displayName = recruited ? _config.DogName : _config.UnrecruitedName;
             comp.SetEntityName(dog, displayName);
 
@@ -827,26 +834,12 @@ namespace DogCompanion
 
         private static void OnAiUpdateTickPostfix(object __instance)
         {
-            if (_context == null || _config == null || !_config.MatchPlayerStealth) return;
-            if (!_dogFollowing || _activeDogAi == null || !ReferenceEquals(__instance, _activeDogAi)) return;
+            if (_context == null || _config == null || __instance == null || !ReferenceEquals(__instance, _activeDogAi)) return;
 
             try
             {
                 UnderrailGameApi api = _context.GameApi;
                 UnderrailCompanionApi comp = api.Companion;
-                if (!comp.HasStealthApi) return;
-
-                bool playerStealth = comp.IsPlayerInStealth();
-                if (_lastSyncedPlayerStealth.HasValue && _lastSyncedPlayerStealth.Value == playerStealth)
-                {
-                    return;
-                }
-
-                if (api.IsInCombat())
-                {
-                    return;
-                }
-
                 object dog = comp.GetEntityFromAi(__instance);
                 if (dog == null || comp.GetEntityGuid(dog) != DogEntityGuid)
                 {
@@ -856,10 +849,16 @@ namespace DogCompanion
 
                 object dogAmc = comp.GetAmcAspect(dog);
                 object dogEfk = api.GetCharacterFromAspect(dogAmc);
-                if (dogEfk == null || api.IsCharacterDead(dogEfk) || comp.IsCharacterInCombat(dogEfk))
-                {
-                    return;
-                }
+                if (dogEfk == null || api.IsCharacterDead(dogEfk)) return;
+
+                // The player's final level may become available after the dog spawns.
+                // Compare the live dog, even when waiting or not mirroring stealth.
+                if (_config.ScaleWithPlayerLevel)
+                    SyncDogLevel(api, dogEfk, ComputeTargetDogLevel(comp));
+
+                if (!_dogFollowing || !_config.MatchPlayerStealth || !comp.HasStealthApi) return;
+                bool playerStealth = comp.IsPlayerInStealth();
+                if (_lastSyncedPlayerStealth == playerStealth || api.IsInCombat() || comp.IsCharacterInCombat(dogEfk)) return;
 
                 bool dogStealth = comp.IsCharacterInStealth(dogEfk);
                 if (dogStealth == playerStealth)
@@ -885,7 +884,7 @@ namespace DogCompanion
             }
             catch (Exception ex)
             {
-                _context.Logger.Error("Error in OnAiUpdateTickPostfix (stealth sync).", ex);
+                _context.Logger.Error("Error in OnAiUpdateTickPostfix (level or stealth sync).", ex);
             }
         }
 
@@ -1503,14 +1502,7 @@ namespace DogCompanion
                     object efk = api.GetCharacterFromAspect(amc);
                     if (efk != null)
                     {
-                        int desiredLevel = ComputeTargetDogLevel(comp);
-                        if (_blueprintBaseline != null && comp.GetCharacterLevel(efk) != desiredLevel)
-                        {
-                            float cHp, mHp;
-                            comp.GetHealth(efk, out cHp, out mHp);
-                            float ratio = mHp > 0f ? (cHp / mHp) : 1f;
-                            comp.ApplyCompanionStats(efk, _blueprintBaseline, BuildStatsSpec(), desiredLevel, ratio);
-                        }
+                        SyncDogLevel(api, efk, level);
                         level = comp.GetCharacterLevel(efk);
                         float cf, mf;
                         comp.GetHealth(efk, out cf, out mf);
@@ -2201,6 +2193,20 @@ namespace DogCompanion
             {
                 _context.Logger.Error("Error in OnDismissedForAnotherCompanion.", ex);
             }
+        }
+
+        private static void SyncDogLevel(UnderrailGameApi api, object efk, int targetLevel)
+        {
+            UnderrailCompanionApi comp = api.Companion;
+            if (_blueprintBaseline == null || comp.GetCharacterLevel(efk) == targetLevel) return;
+            // GetPlayerLevel falls back to 1 while the world is unavailable.
+            if (comp.GetPlayerEntity() == null || comp.GetGlobalBool(KeyDowned) || api.IsCharacterDead(efk)) return;
+
+            float current, max;
+            comp.GetHealth(efk, out current, out max);
+            if (current <= 0f || max <= 0f) return;
+            comp.ApplyCompanionStats(efk, _blueprintBaseline, BuildStatsSpec(), targetLevel, current / max);
+            _context.Logger.Info(string.Format("Synchronized dog companion to level {0}.", targetLevel));
         }
 
         private static int ComputeTargetDogLevel(UnderrailCompanionApi comp)

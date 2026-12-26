@@ -233,7 +233,7 @@ Configuration file (auto-generated at `UnderrailMods/Modules/DogCompanion/config
 - **`UnrecruitedName`** *(default `"Stray Dog"`)*: Display name before recruitment outside your SGS Level 5 quarters.
 - **`BlueprintPath`** *(default `"locale\\creatures\\dog"`)*: Underrail entity blueprint path used to spawn the dog.
 - **`FollowDistance`** *(default `2.5`)*: Target tile distance maintained by the `FollowTarget` AI behavior while following the player.
-- **`ScaleWithPlayerLevel`** *(default `true`)*: Automatically matches the dog's level to the player's level (including when added to an existing mid-game save). When `false`, the dog stays at `BaseLevel`.
+- **`ScaleWithPlayerLevel`** *(default `true`)*: Rex matches the player's level, with `BaseLevel` as the minimum. After loading an existing save or leveling up, his abilities, skills and maximum HP update automatically, even when he is waiting or `MatchPlayerStealth` is off. You do not need to open his dialogue or gain another level. When `false`, he stays at `BaseLevel`.
 - **`BaseLevel`** *(default `1`)*: Starting level of the dog companion (overrides the vanilla enemy dog blueprint's Level 4).
 - **`BaseHealth`** *(default `30`)*: Base health before Constitution bonuses and player-style per-level health scaling (matches the player's vanilla `30` base health). Uses Underrail's exact player Max HP formula `(BaseHealth + CON * 4 + Level * (4 + 1.2 * CON)) * PlayerDifficultyHealthModifier * HealthMultiplier` (honoring active buffs/debuffs without NPC rounding-to-10). Set to `-1` to fall back to Underrail's vanilla NPC creature health formula.
 - **`SkillPointsPerLevel`** *(default `5`)*: Combat skill points (`Melee`, `Dodge`, `Evasion`, `Stealth`) added per level above `BaseLevel`.
