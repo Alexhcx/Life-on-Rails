@@ -7,11 +7,12 @@ namespace CompanionHud
 {
     // Underrail 1.3.1.2: ci3 owns a player panel (g) and a separate hover target (h).
     // A third dl5 gets native bars, tooltips, effects and hit testing without replacing either.
-    internal sealed class NativeHud
+    internal sealed partial class NativeHud
     {
         private const BindingFlags Instance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
         private readonly CompanionHudConfig _config;
         public readonly MethodInfo BuildRoot, UpdateRoot, ToggleHud, DrawPanel, HitTestPanel, LocalPosition;
+        private readonly MethodInfo _screenPosition;
         public readonly FieldInfo PointY;
         public int RowOffset { get; private set; }
         private readonly FieldInfo _player, _controller, _scale, _face, _effects, _entity, _x, _height;
@@ -57,6 +58,7 @@ namespace CompanionHud
             _addDoubleClick = Method(control, "i", _mouseHandler);
             _removeDoubleClick = Method(control, "q", _mouseHandler);
             LocalPosition = Method(control, "ah");
+            _screenPosition = Method(control, "at");
             Type point = LocalPosition.ReturnType;
             _pointCtor = point.GetConstructor(new[] { typeof(int), typeof(int) });
             _x = Field(point, "X");
@@ -144,7 +146,15 @@ namespace CompanionHud
         {
             if (!ReferenceEquals(root, _parent.Invoke(panel, null))) return;
             object player = _player.GetValue(root);
-            object entity = (bool)_visible.Invoke(player, null) ? game.Companion.GetActiveCompanionEntity() : null;
+            bool visible = (bool)_visible.Invoke(player, null);
+            object entity = visible ? game.Companion.GetActiveCompanionEntity() : null;
+            if (_text != null)
+            {
+                object anchor = visible ? (entity == null ? player : panel) : null;
+                if (_statusPanel == null || _statusPanel.Target != anchor)
+                    _statusPanel = anchor == null ? null : new WeakReference(anchor);
+                _waiting = entity == null;
+            }
             object character = game.GetCharacterFromAspect(game.Companion.GetAmcAspect(entity));
             if (character == null || game.IsCharacterDead(character))
             {
@@ -161,7 +171,7 @@ namespace CompanionHud
             PositionBelow(panel, player);
         }
 
-        private void PositionBelow(object panel, object player)
+        private int ContentBottom(object player)
         {
             // The panel's nominal height reserves space for a vehicle. Follow its visible contents instead.
             int bottom = 0;
@@ -171,6 +181,12 @@ namespace CompanionHud
                 int y = (int)PointY.GetValue(LocalPosition.Invoke(child, null));
                 bottom = Math.Max(bottom, y + (int)_height.GetValue(_size.Invoke(child, null)));
             }
+            return bottom;
+        }
+
+        private void PositionBelow(object panel, object player)
+        {
+            int bottom = ContentBottom(player);
             object origin = LocalPosition.Invoke(player, null);
             int left = (int)_x.GetValue(origin);
             RowOffset = bottom + _config.Gap;

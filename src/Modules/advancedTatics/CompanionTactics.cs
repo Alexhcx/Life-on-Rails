@@ -88,7 +88,11 @@ namespace AdvancedTatics
                     // Measure to the closest occupied tile of larger creatures.
                     if (target.Distance <= 1.415d ||
                         (float)_distanceTo.Invoke(null, new[] { origin, Entity(target.TargetAmc) }) <= 1.415f)
+                    {
+                        TacticalFeedback.Decision(eval.AttackerAmc, "Skipping spacing: enemy in melee range.",
+                            target: target.TargetAmc);
                         return true;
+                    }
                 }
                 return false;
             }

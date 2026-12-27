@@ -145,6 +145,11 @@ namespace AdvancedTatics
                 if (role != Role.Enemy) _api.TrackFollowerMove(tactic, actor, role, action);
                 // Register before submitting the action so even immediate path callbacks are guarded.
                 _queue.Invoke(queue, new[] { action, _priority, true, false });
+                if (role != Role.Enemy)
+                {
+                    companion.LabelMovement(action, "Spreading out");
+                    TacticalFeedback.Decision(actor, "Spacing move requested: using spare MP to spread out.");
+                }
                 return true;
             }
 

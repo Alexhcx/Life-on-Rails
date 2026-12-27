@@ -68,7 +68,7 @@ namespace UnderrailModFramework
     /// Heavy Duty-style FollowTarget AI injection, character level scaling,
     /// and native in-memory Underrail dialogues.
     /// </summary>
-    public sealed class UnderrailCompanionApi
+    public sealed partial class UnderrailCompanionApi
     {
         public bool IsInitialized { get; private set; }
         public bool HasSwitchPlaces { get { return _switchPlacesMethod != null; } }
@@ -3111,6 +3111,8 @@ namespace UnderrailModFramework
             if (string.IsNullOrEmpty(moduleId)) return;
             _companionControllers.Remove(moduleId);
             _followerProviders.Remove(moduleId);
+            _waitingProviders.Remove(moduleId);
+            _recallProviders.Remove(moduleId);
         }
 
         // Ask the owning module for its live instance without scanning every entity on each HUD update.

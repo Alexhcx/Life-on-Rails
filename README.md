@@ -8,7 +8,7 @@ A modular C# (.NET Framework 4.0 / Harmony) mod loader and module framework for 
 - `src/Loader/` -> `UnderrailModLoader.exe`: 32-bit (x86) Large Address Aware launcher that loads `underrail.exe` (or chains automatically into BepInEx when installed), discovers and initializes enabled modules from `UnderrailMods/modules.json`, and starts the game.
 - `src/Modules/advancedTatics/` -> Improves combat movement for enemies and active companions, manages soldier ammunition, and adds weapon, grenade, consumable and combo decisions. Only hostile soldiers receive temporary abilities.
 - `src/Modules/AlliesFriendlyFire/` -> Configurable friendly-fire hit tolerance and random overhead barks for allies during turn-based combat.
-- `src/Modules/CompanionHud/` -> A smaller native portrait, resource bars and status effects below the player HUD for the current follower.
+- `src/Modules/CompanionHud/` -> Native companion portrait, resource bars, status effects, orders, visible target and current action below the player HUD.
 - `src/Modules/DogCompanion/` -> Recruitable dog companion outside the player's quarters on SGS Level 5 using Underrail's Heavy Duty `FollowTarget` AI, level scaling, native command dialogue, loot pack, and doctor revival.
 - `src/Modules/gunslingerAlly/` -> Vance, a recruitable **Gunslinger** with live visual equipment swapping, native side-by-side Paperdoll & Inventory UI, archetype gear restrictions, level-gated feats, real ammo/consumables, and single-active-companion swapping with `DogCompanion`.
 - `src/Modules/KillXpThreshold/` -> Configurable minimum player damage percentage (default `25%`) required to earn Classic kill XP when any NPC or companion kills an enemy.
@@ -505,7 +505,10 @@ Configuration file (auto-generated at `UnderrailMods/Modules/gunslingerAlly/conf
 Shows the active follower directly below the player's portrait. The panel uses the game's own portrait, health, shield and psi bars, status effects, equipment warnings and hover tooltips as applicable to the character. Vance uses his configured `Portrait`; Rex uses his dog portrait. Level advancement stays automatic for companions.
 
 - Select an action, then click the portrait to target the companion. Normal targeting rules still apply. Double-click the portrait to center the camera on the companion.
-- The panel follows the game's HUD visibility and switches automatically between Vance and Rex. It hides while the companion is waiting, downed, absent from the player's area or traveling by vehicle.
+- The panel follows the game's HUD visibility and switches automatically between Vance and Rex. It hides when the companion is downed, in another area or traveling by vehicle. With no active follower, a recruited companion waiting in your area can appear as a single line below your portrait. This line has no mouse controls and does not activate the companion.
+- Older saves store the same location data for Rex waiting at SGS Level 5 and Rex dismissed there. The HUD hides this ambiguous entry until you issue a new wait order. Future orders are distinguished without changing his saved position.
+- The colored status row shows the follower's name, level, stance and order. `Aggressive` is red, `Passive` blue, `Following` green and `Retreating` yellow. Stealth appears in purple. Panic (orange) and incapacitation (dark red) take precedence while they prevent the companion from acting normally.
+- During combat, `Target` shows the current primary enemy only when **both** you and your companion can see and fully detect it. The name disappears when either loses sight or the companion is passive, recalled, panicking or incapacitated. `Action` shows an executing action, such as `Rapid Fire`, `Reloading` or `Moving`. Brief actions may finish between frames. Unknown abilities use a generic label. The HUD does not display a queued attack as a current action.
 - Requires an enabled companion module. Disable `CompanionHud` in `modules.json` to hide this panel independently of the companions.
 
 Configuration file (auto-generated at `UnderrailMods/Modules/CompanionHud/config.json`):
@@ -513,11 +516,15 @@ Configuration file (auto-generated at `UnderrailMods/Modules/CompanionHud/config
 ```json
 {
   "Scale": 0.75,
-  "Gap": 8
+  "Gap": 8,
+  "ShowCompanionStance": true,
+  "ShowCompanionAction": true,
+  "ShowCompanionTarget": true,
+  "ShowWaitingCompanion": true
 }
 ```
 
-`Scale` controls the portrait and bar width relative to the player's portrait (`0.6`–`0.9`). `Gap` adds `0`–`60` pixels below the player's visible controls. Restart the game after editing these settings.
+`Scale` controls the portrait and bar width relative to the player's portrait (`0.6`–`0.9`). `Gap` adds `0`–`60` pixels below the player's visible controls. The four `Show...` options independently control the status row, combat action, combat target and compact waiting line. Set all four to `false` for the original portrait and bars. The HUD works without `advancedTatics`; that module adds the reasons for special movement (`Seeking cover` and `Spreading out`). Restart the game after editing settings.
 
 ---
 
@@ -532,6 +539,16 @@ These tactics apply to the active companion while following you in **Aggressive*
 - **Vance** manages ammunition, spreads out and can seek cover at any level. From level 10 he uses the soldier priorities below for compatible weapons, inventory consumables and equipped grenades. He checks your position and his own before selecting and throwing a grenade, allowing an extra tile beyond the blast radius. A throw can still scatter.
 - Vance uses only actions already available to him. With his default progression and a conventional pistol, he can chain Rapid Fire into Point Shot from level 15. His default build lacks Dirty Kick, so unlocking Execute alone does not enable the Dirty Kick combo. `EnableAbilityDistribution` and the minimum ability counts apply only to enemies.
 - **Rex** keeps his native attacks and skips spacing while a visible opponent is adjacent, including diagonally. His existing Panic Mode (25% HP by default) handles emergencies. He does not use the 15% cover rule or soldier abilities.
+
+#### Companion feedback
+
+The in-game combat log and overhead reactions work independently of `CompanionHud`. They follow the active companion only. Explanations about a target or a group require shared visibility of the enemies involved. The mod suppresses repeated decisions during a companion turn and clears combat feedback on combat end, loading a save or leaving a zone.
+
+- **Essential** (default) reports visible target changes, critical cover decisions, unsafe grenade throws, ammunition decisions and use of medical or psi supplies. For example: `[Vance] Grenade withheld: you're too close to the blast.` The safety check includes the extra tile around the blast radius.
+- **Detailed** adds attack and item selection reasons, planned combos, action starts, passive turns and positioning decisions. `Planned`, `selected` and `requested` describe intent. `Started` means the game began executing the action. Attacks can still miss or be interrupted.
+- **Off** disables these tactical log entries. Existing companion dialogue, order confirmations, panic alerts and the separate debugging options keep their own settings.
+
+Vance can call out a reload, a grenade, a retreat or a visible kill. Rex can growl at a new visible target, whine when recalled or wag his tail after a combat in which he made a visible kill. New reactions are silent outside combat and while you or the companion are in stealth. They leave speech already in progress alone. Your existing retreat hotkey and the companion modules' own voice lines remain independent.
 
 #### Spacing
 
@@ -647,7 +664,11 @@ Configuration file (auto-generated at `UnderrailMods/Modules/advancedTatics/conf
   "RapidFireMaxDistance": 6,
   "LogRapidFireDecisions": false,
   "EnableCombos": true,
-  "LogComboDecisions": false
+  "LogComboDecisions": false,
+  "LogTacticalDecisions": "Essential",
+  "EnableCombatBarks": true,
+  "CombatBarkChancePercent": 35,
+  "CombatBarkCooldownTurns": 2
 }
 ```
 
@@ -658,6 +679,12 @@ Configuration file (auto-generated at `UnderrailMods/Modules/advancedTatics/conf
 - `LogRapidFireDecisions`: log the shooter and target when the AI selects Rapid Fire. The action can still fail during execution.
 - `EnableCombos`: set to `false` to disable sequences while retaining individual actions and attack priorities.
 - `LogComboDecisions`: log each planned sequence and each queued action with the soldier and target names. A queued action can miss or fail.
+- `LogTacticalDecisions`: `Off`, `Essential` or `Detailed`, as described under **Companion feedback**. This setting controls the in-game log independently of overhead reactions.
+- `EnableCombatBarks`: enable contextual companion reactions. Set to `false` to silence the new reactions.
+- `CombatBarkChancePercent`: chance per eligible event, from `0` (never) to `100` (always when eligible). Uses a separate random generator.
+- `CombatBarkCooldownTurns`: minimum interval between reactions in companion turns (`0`–`100`). With `2`, a reaction on turn 1 allows the next on turn 3. With `0`, different events may trigger reactions in the same turn.
+
+When updating, install the framework and the companion, HUD and tactics DLLs together. Existing configuration files can omit the new options; the defaults above apply. No new game is required.
 
 ---
 

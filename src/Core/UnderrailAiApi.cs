@@ -424,6 +424,43 @@ namespace UnderrailModFramework
             return _bzvGetPrimaryTargetMeth.Invoke(bzv, null);
         }
 
+        // Read existing perception only. bzv.a() would create a missing neighbour table.
+        private bool CanSee(object properties, Guid id, object target)
+        {
+            var neighbours = GetProperty(properties, "Neighbours") as IDictionary;
+            object entry = neighbours == null ? null : neighbours[id];
+            if (entry == null || _blkGetTargetAmcMethod.Invoke(entry, null) != target ||
+                !(bool)_blkIsVisibleMethod.Invoke(entry, null)) return false;
+            object detection = _blkGetDetectStateMeth.Invoke(entry, null);
+            return detection != null && Convert.ToInt32(_erlGetDetectLevelMeth.Invoke(detection, null)) == 3;
+        }
+
+        public object GetVisiblePrimaryTarget(object follower)
+        {
+            if (!IsInitialized || follower == null) return null;
+            var c = _gameApi.Companion;
+            object properties = c.GetAiProperties(c.GetAiAspect(follower));
+            object target = GetCurrentPrimaryTarget(properties);
+            if (!IsSharedTarget(follower, target)) return null;
+            object character = _gameApi.GetCharacterFromAspect(target);
+            return character != null && !_gameApi.IsCharacterDead(character) &&
+                !_gameApi.IsCharacterPassive(character) && IsCharacterAspectHostileToPlayer(target) ? target : null;
+        }
+
+        public bool IsSharedTarget(object follower, object target)
+        {
+            if (!IsInitialized || follower == null || target == null) return false;
+            var c = _gameApi.Companion;
+            object entity = _amcGetEntityMethod.Invoke(target, null);
+            object player = c.GetPlayerEntity();
+            object area = c.GetEntityArea(entity);
+            if (area == null || c.GetEntityArea(player) != area || c.GetEntityArea(follower) != area ||
+                entity == player || entity == follower) return false;
+            Guid id = GetEntityGuid(entity);
+            return id != Guid.Empty && CanSee(c.GetAiProperties(c.GetAiAspect(follower)), id, target) &&
+                CanSee(c.GetAiProperties(c.GetAiAspect(player)), id, target);
+        }
+
         public Guid GetCurrentPrimaryTargetGuid(object bm6Props)
         {
             object targetAmc = GetCurrentPrimaryTarget(bm6Props);

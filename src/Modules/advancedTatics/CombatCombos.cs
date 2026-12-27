@@ -146,6 +146,8 @@ namespace AdvancedTatics
                     _log.Info("Selected Rapid Fire: " + f.Eval.AttackerName + " -> " + f.Target.TargetName);
                 if (_config.LogComboDecisions)
                     _log.Info("Planned " + string.Join(" -> ", steps) + ": " + f.Eval.AttackerName + " -> " + f.Target.TargetName);
+                if (!f.Plan.AllowGrants)
+                    TacticalFeedback.Plan(f.Eval.AttackerAmc, f.Target.TargetAmc, steps);
                 return true;
             }
 

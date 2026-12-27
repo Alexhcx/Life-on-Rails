@@ -11,7 +11,7 @@ namespace DogCompanion
         private const string CompanionId = "DogCompanion";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Dog Companion"; } }
-        public string Version { get { return "1.11.2"; } }
+        public string Version { get { return "1.12.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -37,6 +37,7 @@ namespace DogCompanion
         private const string KeyPassive = "mod_dog_passive";
         private const string KeyDowned = "mod_dog_downed";
         private const string KeyWaitZone = "mod_dog_wait_zone";
+        private const string KeyWaitOrder = "mod_dog_wait_order";
         private const string KeyWaitArea = "mod_dog_wait_area";
         private const string KeyWaitX = "mod_dog_wait_x";
         private const string KeyWaitY = "mod_dog_wait_y";
@@ -272,6 +273,16 @@ namespace DogCompanion
                 if (!_dogFollowing || comp.GetGlobalBool(KeyDowned)) return null;
                 return comp.GetEntityFromAi(_activeDogAi);
             });
+            comp.RegisterCompanionStatus(Id, delegate
+            {
+                if (_activeDogAi == null || _dogFollowing || !comp.GetGlobalBool(KeyRecruited) ||
+                    comp.GetGlobalBool(KeyDowned)) return null;
+                // Dismissal also saves coordinates at home. Older saves have no
+                // order flag, so only infer waiting away from the home zone.
+                string zone = comp.GetGlobalString(KeyWaitZone);
+                bool away = !string.IsNullOrEmpty(zone) && !string.Equals(zone, StartingZoneName, StringComparison.OrdinalIgnoreCase);
+                return comp.GetGlobalBool(KeyWaitOrder, away) ? comp.GetEntityFromAi(_activeDogAi) : null;
+            }, () => _dogRetreatActive);
 
             context.Logger.Info(string.Format(
                 "Patches applied! DogName='{0}', Blueprint='{1}', FollowDistance={2:0.0}, ScaleWithPlayerLevel={3}, BaseLevel={4}, BaseHealth={5}, MatchPlayerStealth={6}, PanicMode={7} (<={8}% HP, {9}t), RetreatHotkey='{10}', Pack={11} (MaxWeight={12:0.0})",
@@ -380,6 +391,7 @@ namespace DogCompanion
 
         private static void OnLoadGamePostfix()
         {
+            OnCombatStateResetPostfix();
             _activeDogPackDcw = null;
             _activeDogAi = null;
             _activeDogEfk = null;
@@ -430,6 +442,7 @@ namespace DogCompanion
                     {
                         following = false;
                         comp.SetGlobalBool(KeyFollowing, false);
+                        comp.SetGlobalBool(KeyWaitOrder, false);
                         _dogFollowing = false;
                         comp.SetGlobalString(KeyWaitZone, StartingZoneName);
                         comp.SetGlobalString(KeyWaitArea, string.Empty);
@@ -465,6 +478,7 @@ namespace DogCompanion
                     if (recruited && following)
                     {
                         comp.SetGlobalBool(KeyFollowing, false);
+                        comp.SetGlobalBool(KeyWaitOrder, true);
                         comp.ClearActiveCompanionIf(CompanionId);
                         _dogFollowing = false;
                         comp.SetGlobalString(KeyWaitZone, GauntletReceptionZoneName);
@@ -1001,6 +1015,7 @@ namespace DogCompanion
                 if (_dogRetreatActive)
                 {
                     comp.ResetCombatTactic(dogAi);
+                    comp.NotifyRecall(dog);
                     if (!string.IsNullOrEmpty(_config.RetreatPlayerBark))
                     {
                         string bark;
@@ -1956,6 +1971,7 @@ namespace DogCompanion
                 comp.ClearActiveCompanionIf(CompanionId);
             }
             comp.SetGlobalBool(KeyFollowing, follow);
+            comp.SetGlobalBool(KeyWaitOrder, !follow);
             _dogFollowing = follow;
             _lastSyncedPlayerStealth = null;
             object dog = FindDogInCurrentZone(comp);
@@ -2028,6 +2044,7 @@ namespace DogCompanion
         {
             comp.ClearActiveCompanionIf(CompanionId);
             comp.SetGlobalBool(KeyFollowing, false);
+            comp.SetGlobalBool(KeyWaitOrder, false);
             _dogFollowing = false;
             _lastSyncedPlayerStealth = null;
             comp.SetGlobalString(KeyWaitZone, StartingZoneName);
@@ -2152,6 +2169,7 @@ namespace DogCompanion
                 }
 
                 comp.SetGlobalBool(KeyFollowing, false);
+                comp.SetGlobalBool(KeyWaitOrder, false);
                 _dogFollowing = false;
                 _lastSyncedPlayerStealth = null;
                 _dogRetreatActive = false;

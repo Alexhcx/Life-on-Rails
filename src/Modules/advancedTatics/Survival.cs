@@ -164,7 +164,14 @@ namespace AdvancedTatics
                 if (eval == null || eval.AttackerEfk != character) return;
                 state.Move = _movement.SeekCover(eval, budget, out state.Holding);
                 if (state.Move != null && role == Role.Gunslinger)
+                {
                     _api.TrackFollowerMove(tactic, actor, role, state.Move);
+                    companion.LabelMovement(state.Move, "Seeking cover");
+                    TacticalFeedback.Decision(actor, "Seeking cover: critical health and no usable supplies.", true,
+                        "I need cover!", "I'm hit!");
+                }
+                else if (state.Holding && role == Role.Gunslinger)
+                    TacticalFeedback.Decision(actor, "Staying in cover: critical health and no usable supplies.", true);
                 state.Spent = state.Holding || state.Move != null;
             }
         }

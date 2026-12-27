@@ -73,6 +73,7 @@ namespace UnderrailModFramework
         private FieldInfo _entitySpeechAccessorFld; // c5x::u (QuickAspectAccessor<c0s>)
         private FieldInfo _speechAccessorValueFld;  // QuickAspectAccessor<c0s>::b -> c0s
         private MethodInfo _speechSpeakMethod;      // c0s::a(string, bool, Color?, Color?)
+        private MethodInfo _speechBusyMethod;       // c0s::h() -> speaking or queued
 
         private readonly ModLogger _logger;
 
@@ -252,6 +253,7 @@ namespace UnderrailModFramework
                     _speechAccessorValueFld = _entitySpeechAccessorFld.FieldType.GetField("b", any);
                 }
 
+                _speechBusyMethod = c0sType.GetMethod("h", any, null, Type.EmptyTypes, null);
                 foreach (MethodInfo mi in c0sType.GetMethods(any))
                 {
                     if (mi.Name != "a") continue;
@@ -426,6 +428,10 @@ namespace UnderrailModFramework
                 object speechAspect = _speechAccessorValueFld.GetValue(accessor);
                 if (speechAspect == null) return false;
 
+                // The native non-interrupting call still queues a line when it returns false.
+                // Skip busy speakers so delayed combat callouts cannot accumulate.
+                if (!interruptCurrent && _speechBusyMethod != null &&
+                    (bool)_speechBusyMethod.Invoke(speechAspect, null)) return false;
                 object result = _speechSpeakMethod.Invoke(speechAspect, new object[] { text, interruptCurrent, null, null });
                 return result is bool && (bool)result;
             }

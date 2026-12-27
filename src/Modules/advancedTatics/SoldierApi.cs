@@ -351,10 +351,19 @@ namespace AdvancedTatics
             var target = PrimaryTarget(decision);
             if (target == null) return false;
             float range = (float)_range.Invoke(plan.Definition, null);
-            if (!point) return target.Distance <= (range == 0 ? 1.415d : range);
+            if (!point)
+            {
+                bool inRange = target.Distance <= (range == 0 ? 1.415d : range);
+                if (inRange) TacticalFeedback.Decision(decision.Targets.AttackerAmc,
+                    "Expose Weakness selected: target within melee reach.", target: target.TargetAmc);
+                return inRange;
+            }
             if (target.Distance > range) return false;
             if (plan.AllowGrants) plan.ExtraAttacks.Add(_types["PointShot"]);
-            return (bool)_canPoint.Invoke(node, new[] { tactic });
+            bool available = (bool)_canPoint.Invoke(node, new[] { tactic });
+            if (available) TacticalFeedback.Decision(decision.Targets.AttackerAmc,
+                "Point Shot selected: too few AP for a normal shot.", target: target.TargetAmc);
+            return available;
         }
 
         private object Center(object entity)
@@ -367,9 +376,9 @@ namespace AdvancedTatics
             return (bool)_stasis.GetValue(_status.Invoke(character, null));
         }
 
-        private bool HasBurstGroup(Plan plan, AiTargetEvaluation eval, AiTargetCandidate primary, float range)
+        private AiTargetCandidate BurstNeighbor(Plan plan, AiTargetEvaluation eval, AiTargetCandidate primary, float range)
         {
-            if (eval.Candidates.Count < 2) return false;
+            if (eval.Candidates.Count < 2) return null;
             object target = _entity.Invoke(primary.TargetAmc, null);
             // Match avt's center-to-center cone, including the default 36-degree spread.
             int halfArc = ((int?)_burstArc.Invoke(plan.Definition, null) ?? 36) / 2;
@@ -380,23 +389,36 @@ namespace AdvancedTatics
                     other.IsStasisDeprioritized || InStasis(_game.GetCharacterFromAspect(other.TargetAmc))) continue;
                 object neighbor = _entity.Invoke(other.TargetAmc, null);
                 if ((double)_distance.Invoke(null, new[] { target, neighbor }) <= 2d &&
-                    (double)_angle.Invoke(null, new[] { origin, aim, Center(neighbor) }) <= halfArc) return true;
+                    (double)_angle.Invoke(null, new[] { origin, aim, Center(neighbor) }) <= halfArc) return other;
             }
-            return false;
+            return null;
         }
 
         private Shot PriorityShot(object tactic, Plan plan, AiTargetEvaluation eval, AiTargetCandidate target,
             object victim, float range)
         {
-            bool group = plan.Profile.UsesBurst && HasBurstGroup(plan, eval, target, range);
+            var neighbor = plan.Profile.UsesBurst ? BurstNeighbor(plan, eval, target, range) : null;
+            bool group = neighbor != null;
             // Native cn checks ammunition, AP, range, previous failures and friendly fire.
-            if (group && (bool)_canBurst.Invoke(tactic, new[] { tactic })) return Shot.Burst;
+            if (group && (bool)_canBurst.Invoke(tactic, new[] { tactic }))
+            {
+                TacticalFeedback.Decision(eval.AttackerAmc, "Burst selected: multiple targets in the firing cone.",
+                    target: target.TargetAmc, other: neighbor.TargetAmc);
+                return Shot.Burst;
+            }
             if (target.Distance <= 7d && _game.Ai.GetCombatArchetype(victim) == AiCombatArchetype.Melee)
             {
                 // When both sides are wounded, spend the turn on damage instead of slowing the target.
                 if (!BothWounded(plan.Character, victim) && (bool)_canKneecap.Invoke(tactic, new[] { tactic }))
+                {
+                    TacticalFeedback.Decision(eval.AttackerAmc, "Kneecap Shot selected: nearby melee threat.", target: target.TargetAmc);
                     return Shot.KneecapShot;
-                if (!group && plan.Profile.UsesBurst && (bool)_canBurst.Invoke(tactic, new[] { tactic })) return Shot.Burst;
+                }
+                if (!group && plan.Profile.UsesBurst && (bool)_canBurst.Invoke(tactic, new[] { tactic }))
+                {
+                    TacticalFeedback.Decision(eval.AttackerAmc, "Burst selected: nearby melee threat.", target: target.TargetAmc);
+                    return Shot.Burst;
+                }
             }
             if (((ICollection)_ammo.Invoke(plan.Weapon, null)).Count > 0 && (bool)_canAim.Invoke(tactic, new[] { tactic }))
             {
@@ -404,7 +426,12 @@ namespace AdvancedTatics
                 _game.Companion.GetHealth(victim, out hp, out max);
                 if ((max > 0f && hp >= max) ||
                     (target.Distance > 6d && _game.Ai.GetRangedHitChance(eval, target) >= 0.70d))
+                {
+                    TacticalFeedback.Decision(eval.AttackerAmc, max > 0f && hp >= max ?
+                        "Aimed Shot selected: target at full health." : "Aimed Shot selected: good odds at long range.",
+                        target: target.TargetAmc);
                     return Shot.AimedShot;
+                }
             }
             return Shot.SkipBurst;
         }
@@ -430,6 +457,8 @@ namespace AdvancedTatics
                 !(bool)_canUse.Invoke(rapid, new[] { tactic })) return Shot.SkipBurst;
             if (config.LogRapidFireDecisions)
                 logger.Info("Selected Rapid Fire: " + decision.Targets.AttackerName + " -> " + target.TargetName);
+            TacticalFeedback.Decision(decision.Targets.AttackerAmc, "Rapid Fire selected: target within rapid-fire range.",
+                target: target.TargetAmc);
             return Shot.RapidFire;
         }
     }

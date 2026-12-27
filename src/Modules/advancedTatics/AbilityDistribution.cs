@@ -14,12 +14,20 @@ namespace AdvancedTatics
         [DataMember(Order = 5)] public bool LogRapidFireDecisions;
         [DataMember(Order = 6)] public bool EnableCombos = true;
         [DataMember(Order = 7)] public bool LogComboDecisions;
+        [DataMember(Order = 8)] public string LogTacticalDecisions = "Essential";
+        [DataMember(Order = 9)] public bool EnableCombatBarks = true;
+        [DataMember(Order = 10)] public int CombatBarkChancePercent = 35;
+        [DataMember(Order = 11)] public int CombatBarkCooldownTurns = 2;
 
         [OnDeserializing]
         private void Defaults(StreamingContext context)
         {
             Enabled = EnableAbilityDistribution = EnableCombos = true;
             RapidFireMaxDistance = 6;
+            LogTacticalDecisions = "Essential";
+            EnableCombatBarks = true;
+            CombatBarkChancePercent = 35;
+            CombatBarkCooldownTurns = 2;
         }
     }
 
