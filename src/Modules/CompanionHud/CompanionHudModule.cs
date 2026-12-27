@@ -13,6 +13,10 @@ namespace CompanionHud
     {
         [DataMember(Order = 1)] public float Scale { get; set; }
         [DataMember(Order = 2)] public int Gap { get; set; }
+        [DataMember(Order = 3)] public bool ShowCompanionStance { get; set; }
+        [DataMember(Order = 4)] public bool ShowCompanionAction { get; set; }
+        [DataMember(Order = 5)] public bool ShowCompanionTarget { get; set; }
+        [DataMember(Order = 6)] public bool ShowWaitingCompanion { get; set; }
 
         public CompanionHudConfig() { SetDefaults(); }
 
@@ -23,6 +27,7 @@ namespace CompanionHud
         {
             Scale = 0.75f;
             Gap = 8;
+            ShowCompanionStance = ShowCompanionAction = ShowCompanionTarget = ShowWaitingCompanion = true;
         }
     }
 
@@ -30,7 +35,7 @@ namespace CompanionHud
     {
         public string Id { get { return "CompanionHud"; } }
         public string Name { get { return "Companion HUD"; } }
-        public string Version { get { return "1.0.1"; } }
+        public string Version { get { return "1.1.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description { get { return "Shows the active companion's portrait, bars and effects below the player HUD."; } }
 
@@ -50,10 +55,14 @@ namespace CompanionHud
             var config = context.LoadConfig(() => new CompanionHudConfig());
             config.Scale = Math.Max(0.6f, Math.Min(0.9f, config.Scale));
             config.Gap = Math.Max(0, Math.Min(60, config.Gap));
+            context.SaveConfig(config);
             _context = context;
             _hud = new NativeHud(context.GameApi.GameAssembly, config);
             Type hooks = typeof(CompanionHudModule);
-            context.Harmony.Patch(_hud.DrawPanel, transpiler: new HarmonyMethod(hooks, "PositionIndicators"));
+            context.Harmony.Patch(_hud.DrawPanel, transpiler: new HarmonyMethod(hooks, "PositionIndicators"),
+                postfix: new HarmonyMethod(hooks, "DrawStatus"));
+            try { _hud.EnableStatus(context.GameApi.GameAssembly); }
+            catch (Exception ex) { context.Logger.Warn("Companion status text unavailable: " + ex.GetBaseException()); }
             context.Harmony.Patch(_hud.HitTestPanel, postfix: new HarmonyMethod(hooks, "IgnoreHiddenControls"));
             context.Harmony.Patch(_hud.UpdateRoot, prefix: new HarmonyMethod(hooks, "SyncPanel"));
             context.Harmony.Patch(_hud.ToggleHud, postfix: new HarmonyMethod(hooks, "SyncPanel"));
@@ -110,6 +119,17 @@ namespace CompanionHud
         {
             if (__result && IsCompanionPanel(__instance))
                 __result = _hud.HitsVisibleControl(__instance, __0);
+        }
+
+        private static void DrawStatus(object __instance, object __1)
+        {
+            if (_hud == null || _panel == null || !_panel.IsAlive) return;
+            try { _hud.DrawStatus(__instance, __1, _context.GameApi); }
+            catch (Exception ex)
+            {
+                _hud.DisableStatus();
+                _context.Logger.Warn("Disabled companion text; keeping the portrait: " + ex.GetBaseException());
+            }
         }
 
         private static int IndicatorY(int localY, object panel)

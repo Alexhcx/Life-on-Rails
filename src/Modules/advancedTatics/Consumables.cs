@@ -173,12 +173,15 @@ namespace AdvancedTatics
                     if (!_usedAdrenaline && target != null && (bool)_api.CanAdrenaline.Invoke(_adrenaline, new[] { _owner }))
                     {
                         _usedAdrenaline = true;
+                        TacticalFeedback.Decision(decision.Targets.AttackerAmc, "Adrenaline selected: low health, enemy in sight.",
+                            target: target.TargetAmc);
                         return Supply.Adrenaline;
                     }
                     if (!_usedHealing && (target == null || !_soldierApi.HalfHealth(game.GetCharacterFromAspect(target.TargetAmc))) &&
                         (bool)_api.CanHeal.Invoke(null, new[] { decision.Targets.AttackerAmc }))
                     {
                         _usedHealing = true;
+                        TacticalFeedback.Decision(decision.Targets.AttackerAmc, "Healing selected: health at 50% or less.");
                         return Supply.Healing;
                     }
                 }
@@ -187,11 +190,13 @@ namespace AdvancedTatics
                     if ((bool)_api.CanBoost.Invoke(_booster, new[] { _owner }))
                     {
                         _usedPsi = true;
+                        TacticalFeedback.Decision(decision.Targets.AttackerAmc, "Psi Booster selected: low psi.");
                         return Supply.Booster;
                     }
                     if ((bool)_api.CanSpirit.Invoke(_spirit, new[] { _owner }))
                     {
                         _usedPsi = true;
+                        TacticalFeedback.Decision(decision.Targets.AttackerAmc, "Spirit Potion selected: low psi, no usable booster.");
                         return Supply.Spirit;
                     }
                 }

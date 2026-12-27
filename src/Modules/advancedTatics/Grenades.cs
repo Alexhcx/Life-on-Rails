@@ -151,17 +151,20 @@ namespace AdvancedTatics
                     if (decision.Targets == null) return Vanilla;
                     decision.GrenadeChoice = Skip;
                     if (primary == null || primary.Distance > _g.Range) return Skip;
-                    double nearest = NearestEnemy(decision.Targets, primary);
+                    object neighbor;
+                    double nearest = NearestEnemy(decision.Targets, primary, out neighbor);
+                    string blocked = null;
                     for (int i = 0; i < _nodes.Count; i++)
                     {
                         var kind = _g.Priority[i];
                         if (nearest <= kind.Radius && (bool)kind.Available.Invoke(_nodes[i], new[] { _owner }) &&
-                            CanThrow(decision.Targets, primary.TargetAmc, kind))
+                            CanThrow(decision.Targets, primary.TargetAmc, kind, ref blocked))
                         {
                             _selectedTarget = primary.TargetGuid;
                             return decision.GrenadeChoice = _nodes[i];
                         }
                     }
+                    ReportBlocked(decision.Targets.AttackerAmc, primary.TargetAmc, neighbor, blocked);
                 }
                 catch (Exception ex) { Warn(ex); }
                 return decision.GrenadeChoice;
@@ -173,8 +176,9 @@ namespace AdvancedTatics
                 return actor != null && _api._game.Companion.IsCharactersActiveCombatTurn(actor, out turn);
             }
 
-            private double NearestEnemy(AiTargetEvaluation eval, AiTargetCandidate primary)
+            private double NearestEnemy(AiTargetEvaluation eval, AiTargetCandidate primary, out object closest)
             {
+                closest = null;
                 object center = _api._entity.Invoke(primary.TargetAmc, null);
                 double nearest = double.PositiveInfinity;
                 foreach (var other in eval.Candidates)
@@ -182,7 +186,9 @@ namespace AdvancedTatics
                     if (other.TargetGuid == primary.TargetGuid || !other.IsVisible || other.IsStasisDeprioritized ||
                         _api.InStasis(_api._game.GetCharacterFromAspect(other.TargetAmc))) continue;
                     object neighbor = _api._entity.Invoke(other.TargetAmc, null);
-                    nearest = Math.Min(nearest, (double)_api._distance.Invoke(null, new[] { center, neighbor }));
+                    double distance = (double)_api._distance.Invoke(null, new[] { center, neighbor });
+                    if (distance < nearest) closest = other.TargetAmc;
+                    nearest = Math.Min(nearest, distance);
                 }
                 return nearest;
             }
@@ -196,15 +202,34 @@ namespace AdvancedTatics
                     var decision = _current();
                     if (decision == null || decision.Tactic != _owner || !Active()) return null;
                     var primary = _api.PrimaryTarget(decision);
+                    object neighbor;
                     if (primary == null || primary.TargetGuid != _selectedTarget || primary.Distance > _g.Range ||
-                        NearestEnemy(decision.Targets, primary) > kind.Radius ||
-                        !CanThrow(decision.Targets, primary.TargetAmc, kind)) return null;
+                        NearestEnemy(decision.Targets, primary, out neighbor) > kind.Radius) return null;
+                    string blocked = null;
+                    if (!CanThrow(decision.Targets, primary.TargetAmc, kind, ref blocked))
+                    {
+                        ReportBlocked(decision.Targets.AttackerAmc, primary.TargetAmc, neighbor, blocked);
+                        return null;
+                    }
                     return _aim.DynamicInvoke(_owner);
                 }
                 catch (Exception ex) { Warn(ex); return null; }
             }
 
-            private bool CanThrow(AiTargetEvaluation eval, object target, GrenadeApi.Kind kind)
+            private static void ReportBlocked(object actor, object target, object neighbor, string blocked)
+            {
+                if (blocked == "player")
+                    TacticalFeedback.Decision(actor, "Grenade withheld: you're too close to the blast.", true,
+                        "You're too close!", "Clear the blast area!", target, neighbor);
+                else if (blocked == "self")
+                    TacticalFeedback.Decision(actor, "Grenade withheld: too close to the blast.", true,
+                        target: target, other: neighbor);
+                else if (blocked == "unsafe")
+                    TacticalFeedback.Decision(actor, "Grenade withheld: no safe throw.", true,
+                        target: target, other: neighbor);
+            }
+
+            private bool CanThrow(AiTargetEvaluation eval, object target, GrenadeApi.Kind kind, ref string blocked)
             {
                 // The native safety check can skip allies outside the target's
                 // sight. Always protect the player and Vance with its one-tile margin.
@@ -215,9 +240,17 @@ namespace AdvancedTatics
                     object player = game.Companion.GetPlayerEntity();
                     object center = _api._entity.Invoke(target, null);
                     object thrower = _api._entity.Invoke(eval.AttackerAmc, null);
-                    if (player == null || center == null || thrower == null ||
-                        (double)_api._distance.Invoke(null, new[] { player, center }) <= kind.Radius + 1 ||
-                        (double)_api._distance.Invoke(null, new[] { thrower, center }) <= kind.Radius + 1) return false;
+                    if (player == null || center == null || thrower == null) return false;
+                    if ((double)_api._distance.Invoke(null, new[] { player, center }) <= kind.Radius + 1)
+                    {
+                        blocked = "player";
+                        return false;
+                    }
+                    if ((double)_api._distance.Invoke(null, new[] { thrower, center }) <= kind.Radius + 1)
+                    {
+                        if (blocked == null) blocked = "self";
+                        return false;
+                    }
                 }
                 object victim = _api._game.GetCharacterFromAspect(target);
                 if ((kind == _g.Flashbang || kind == _g.Stingball) &&
@@ -228,8 +261,10 @@ namespace AdvancedTatics
                 object access = _g.Access.Invoke(_g.Memory.Invoke(new[] { eval.AiProps }), null);
                 // Skip the AI's random decision to abstain. Use the game's obstruction
                 // and friendly-fire checks, then let the native action roll its actual throw.
-                return access != null && (bool)_g.Safe.Invoke(null, new object[] {
+                bool safe = access != null && (bool)_g.Safe.Invoke(null, new object[] {
                     eval.AttackerAmc, target, _g.Range, kind.Radius, access, true, false, false, true });
+                if (!safe && blocked == null && access != null) blocked = "unsafe";
+                return safe;
             }
 
             private void Warn(Exception ex)

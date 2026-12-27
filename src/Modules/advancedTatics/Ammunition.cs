@@ -18,7 +18,7 @@ namespace AdvancedTatics
 
         internal sealed class AmmoState
         {
-            internal object Weapon, Turn, Reload;
+            internal object Actor, Weapon, Turn, Reload;
             internal Guid Round;
             internal int Rounds;
             internal bool Magazine, Exhausted, Switch, LowBattery;
@@ -116,7 +116,7 @@ namespace AdvancedTatics
                 if (definition == null) return null;
                 object caliber = _type.Invoke(definition, null);
                 int type = Convert.ToInt32(caliber), capacity = (int)_capacity.Invoke(definition, null);
-                var state = new AmmoState { Weapon = weapon, Turn = turn };
+                var state = new AmmoState { Actor = actor, Weapon = weapon, Turn = turn };
                 // Preserve native energy charging, crossbow bolts and ammo-free attacks.
                 state.Magazine = UsesMagazine(weapon, type, capacity);
                 if (state.Magazine)
@@ -269,6 +269,11 @@ namespace AdvancedTatics
                             state.Round != pending.Round || !CanSwitch(state, swap, predicate)) return;
                     }
                     original.DynamicInvoke(step);
+                    if (pending != null && pending.Magazine)
+                        TacticalFeedback.Decision(pending.Actor, "Weapon switch requested: out of ammunition.", true,
+                            "I'm out!", "Switching weapons!");
+                    else if (pending != null)
+                        TacticalFeedback.Decision(pending.Actor, "Weapon switch requested: weapon unusable.", true);
                 }));
             }
 
@@ -303,7 +308,10 @@ namespace AdvancedTatics
                     object entity = _api._entity.Invoke(_api._actor.Invoke(_owner, null), null);
                     object action = state.Reload;
                     state.Reload = null;
-                    return _ammo.Queue.Invoke(null, new[] { action, entity, entity });
+                    object queued = _ammo.Queue.Invoke(null, new[] { action, entity, entity });
+                    if (queued != null)
+                        TacticalFeedback.Decision(state.Actor, "Reload requested: magazine at 25% or less.", true);
+                    return queued;
                 }
                 catch (Exception ex) { Warn(ex); return null; }
             }

@@ -12,7 +12,7 @@ namespace GunslingerAlly
         private const string CompanionId = "gunslingerAlly";
         public string Id { get { return CompanionId; } }
         public string Name { get { return "Gunslinger Ally"; } }
-        public string Version { get { return "1.7.2"; } }
+        public string Version { get { return "1.8.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description
         {
@@ -104,6 +104,11 @@ namespace GunslingerAlly
             {
                 return IsRecruited(api) && IsFollowing(api) && !IsDowned(api) ? _activeEntity : null;
             });
+            api.RegisterCompanionStatus(Id, delegate
+            {
+                return _activeEntity != null && IsRecruited(api) && !IsFollowing(api) && !IsDowned(api) &&
+                    !string.IsNullOrEmpty(api.GetGlobalString(KeyWaitZone)) ? _activeEntity : null;
+            }, () => _retreatActive);
             Type moduleType = typeof(GunslingerAllyModule);
 
             // Zone / Load / Save lifecycle
@@ -1493,6 +1498,7 @@ namespace GunslingerAlly
                 {
                     object bm6 = api.GetAiAspect(comp);
                     api.ResetCombatTactic(bm6);
+                    api.NotifyRecall(comp);
 
                     if (!string.IsNullOrEmpty(_config.RetreatPlayerBark))
                     {

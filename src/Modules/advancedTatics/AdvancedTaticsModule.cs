@@ -8,7 +8,7 @@ namespace AdvancedTatics
     {
         public string Id { get { return "advancedTatics"; } }
         public string Name { get { return "Advanced Tactics"; } }
-        public string Version { get { return "1.10.0"; } }
+        public string Version { get { return "1.11.0"; } }
         public string Author { get { return "CustomMod"; } }
         public string Description { get { return "Improves combat movement for enemies and active companions. Manages soldier ammunition, attacks, combos and items."; } }
 
@@ -51,6 +51,11 @@ namespace AdvancedTatics
             _config = context.LoadConfig(() => new TacticsConfig());
             if (_config.MinimumAbilitiesByLevel == null) _config.MinimumAbilitiesByLevel = new MinimumAbilities();
             _config.RapidFireMaxDistance = Math.Max(1, Math.Min(30, _config.RapidFireMaxDistance));
+            _config.CombatBarkChancePercent = Math.Max(0, Math.Min(100, _config.CombatBarkChancePercent));
+            _config.CombatBarkCooldownTurns = Math.Max(0, Math.Min(100, _config.CombatBarkCooldownTurns));
+            string level = (_config.LogTacticalDecisions ?? "").Trim();
+            _config.LogTacticalDecisions = level.Equals("Off", StringComparison.OrdinalIgnoreCase) ? "Off" :
+                level.Equals("Detailed", StringComparison.OrdinalIgnoreCase) ? "Detailed" : "Essential";
             context.SaveConfig(_config);
             if (!_config.Enabled) return;
             if (!context.GameApi.IsInitialized || !context.GameApi.Ai.IsInitialized)
@@ -85,11 +90,14 @@ namespace AdvancedTatics
                 context.Harmony.Patch(api.HasCapability, postfix: new HarmonyMethod(patch, "CheckGrant"));
             context.Harmony.Patch(api.CreateSoldier, postfix: new HarmonyMethod(patch, "OnSoldierCreated"));
             _api = api;
+            try { TacticalFeedback.Install(context, _config); }
+            catch (Exception ex) { _logger.Warn("Companion feedback unavailable: " + ex.GetBaseException()); }
             _logger.Info("Combat tactics enabled. Rapid Fire maximum distance: " + _config.RapidFireMaxDistance);
         }
 
         public void Unload()
         {
+            TacticalFeedback.Unload();
             _decision = null;
             _api = null;
         }
