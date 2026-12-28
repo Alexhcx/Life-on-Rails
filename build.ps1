@@ -1,3 +1,10 @@
+<#
+    Life on Rails  Copyright (C) 2026  Alexhcx
+    This program comes with ABSOLUTELY NO WARRANTY; for details type `show w'.
+    This is free software, and you are welcome to redistribute it
+    under certain conditions.
+#>
+
 param(
     [switch]$DebugBuild
 )
